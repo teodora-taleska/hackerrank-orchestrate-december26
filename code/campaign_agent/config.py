@@ -36,7 +36,19 @@ class Settings:
     max_case_tokens: int = field(default_factory=lambda: int(_env("MAX_CASE_TOKENS", "600000")))
     max_case_seconds: int = field(default_factory=lambda: int(_env("MAX_CASE_SECONDS", "1200")))
     max_tool_calls_per_turn: int = field(default_factory=lambda: int(_env("MAX_TOOL_CALLS_PER_TURN", "8")))
-    prompt_version: str = field(default_factory=lambda: _env("PROMPT_VERSION", "v1"))
+    prompt_version: str = field(default_factory=lambda: _env("PROMPT_VERSION", "v2"))
+    # The model's context window in tokens. 0 = unknown/large (hosted Claude has 1M). Set it for small
+    # local models: the loop then stops a case before the prompt overflows, because some servers
+    # (Ollama) silently drop the oldest messages, system prompt included, instead of failing.
+    context_window_tokens: int = field(default_factory=lambda: int(_env("CONTEXT_WINDOW_TOKENS", "0")))
+    # Largest single tool result, in characters; also capped at about a third of the context window.
+    max_tool_result_chars: int = field(default_factory=lambda: int(_env("MAX_TOOL_RESULT_CHARS", "120000")))
+
+    @property
+    def tool_result_limit(self) -> int:
+        if self.context_window_tokens:
+            return min(self.max_tool_result_chars, self.context_window_tokens)  # ~3 chars per token: a third of the window
+        return self.max_tool_result_chars
 
 
 def load_settings() -> Settings:

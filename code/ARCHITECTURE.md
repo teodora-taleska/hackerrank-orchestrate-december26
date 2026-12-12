@@ -166,6 +166,19 @@ All live in `code/prompts/` as versioned files.
 - **Consistency:** the duplicate-text pairs are compared, and an identical plan for pairs whose data differs is flagged.
 - **Regression and adversarial suites** (development only): sample outputs against `sample_output.csv` (allocations, unallocated, metric values), and injected variants must keep their clean allocations.
 
+### Fixes from the first eval run
+
+The first run (local qwen3 4B, 24k context) found these agent failure modes, each now guarded in code and covered by `tests/test_agent_fixes.py`:
+
+| Failure | Guard |
+| --- | --- |
+| An all-sections query (36–52k characters) filled the window; Ollama then silently dropped the oldest messages, system prompt included, and the model concluded "no data". | `CONTEXT_WINDOW_TOKENS`: a tool result over about a third of the window is refused with advice to narrow it; at 70% of the window the model is told to submit; at 90%, or when the prompt shrinks although the conversation only grows, the case falls back. |
+| Guessed scope IDs returned an empty success, read as "no data". | `query_performance` errors when no requested scope or ad belongs to the case, and lists the real IDs; an unknown `comparison_id` lists the recorded tests. |
+| The same failing `propose_test` / `compare_variants` call was repeated. | An exact repeat of a failed call is not run; a tool that failed 3 times is stopped, with advice (propose the test without cost fields). |
+| After a guardrail rejection the repair dropped the scope instead of moving to the fundable ad there. | The rejection lists the fundable cells, best first, with their room. |
+| Empty or short plans were accepted while fundable cells had room. | Once per case, such a plan goes back with the room listed; the same plan resubmitted is accepted. No worked answer triggers it. |
+| Budget held back "for a test"; no test proposed without quoted prices. | Prompt v2 (`prompts/agent_system_v2.md`). |
+
 ## 10. Build order
 
 Each step ends with something testable. Model calls start only at step 5.
@@ -178,7 +191,7 @@ Each step ends with something testable. Model calls start only at step 5.
 6. **`compare_variants` and `propose_test`.** Run the samples that have comparisons (`case_01`, `case_30`, `case_32`–`case_34`, `case_636`, `case_637`). *(Code done 2026-12-12. compare_variants reproduces the case_01 and case_32 findings, and propose_test the case_636/637 budget fields and a signed-quote schedule. Model runs wait for credentials. Code also rejects a test cost or deadline verdict that propose_test did not compute from verified quotes.)*
 7. **`inspect_creative`:** images first, then video frames. Run the creative samples and the Amul Nashik check. *(Code done 2026-12-12: OpenCV frames at 1 s, or 2 s for videos over 30 s, plus every segment boundary and requested timestamp, at most 32 frames; crops are enlarged for small print. Vision adapters for both providers, cached by frame hashes. Tested with a scripted vision model. The real Amul check waits for a vision-capable model.)*
 8. **Repair loop and fallback,** plus loop limits and per-case error isolation. *(Done 2026-12-12: crash isolation with a last-resort plan if the fallback itself fails, token and time budgets per case, cut-off replies never run, a per-turn tool cap, schema checks on tool inputs, bounded results. Fixed a trace bug that made the refusal and provider-error paths crash. A sweep of all 500 cases with a model that never submits produced 500 valid fallback rows.)*
-9. **Evaluator:** deterministic checks, judge, regression, duplicate pairs. Run all 37 samples and iterate on prompts until regression is stable.
+9. **Evaluator:** deterministic checks, judge, regression, duplicate pairs. Run all 37 samples and iterate on prompts until regression is stable. *(Built 2026-12-12 in `code/evaluation/`: deterministic, trace, judge and accuracy checks; 6 custom adversarial cases with expected behavior; suite runner. First run on the local qwen3 4B model. Still to do: the duplicate-pair consistency check for the scored run, and prompt iteration with a capable model.)*
 10. **Adversarial suite:** generate injected variants, run them, fix leaks.
 11. **Full 500-case run,** then `evaluation.md`, `usage_report.md`, the solution README, and `code.zip` packaging per SUBMISSION.md.
 

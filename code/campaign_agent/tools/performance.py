@@ -128,6 +128,13 @@ def run(ctx, args: dict[str, Any]) -> dict[str, Any]:
     scope_filter = set(args.get("scope_ids") or []) or None
     ad_filter = set(args.get("ad_ids") or []) or None
     foreign = sorted((scope_filter or set()) - set(view.scope_ids))
+    if scope_filter and not (scope_filter & set(view.scope_ids)):
+        # An empty "success" here reads as "no data"; first eval run: case_18 guessed scope IDs and
+        # funded nothing. Fail loudly with the real IDs.
+        raise ValueError(f"none of scope_ids {sorted(scope_filter)} is a scope of this case; its scopes are {sorted(view.scope_ids)}. Omit scope_ids to get all of them.")
+    case_ad_ids = {a["ad_id"] for a in view.case_ads()} | {a["ad_id"] for a in view.peer_ads()}
+    if ad_filter and not (ad_filter & case_ad_ids):
+        raise ValueError(f"none of ad_ids {sorted(ad_filter)} is an ad of this case; its ads are {sorted(a['ad_id'] for a in view.case_ads())}. Omit ad_ids to get all of them.")
     deliveries = [
         d for d in view.deliveries()
         if (scope_filter is None or d["scope_id"] in scope_filter) and (ad_filter is None or d["ad_id"] in ad_filter)

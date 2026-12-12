@@ -13,6 +13,7 @@ EVENT_TYPES = {
     "tool_call",
     "validation",
     "repair",
+    "validation_hint",
     "fallback",
     "error",
     "final",

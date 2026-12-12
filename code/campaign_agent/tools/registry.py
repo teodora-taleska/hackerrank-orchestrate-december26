@@ -3,6 +3,7 @@ write, fetch URLs or touch paths outside the dataset."""
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -31,6 +32,19 @@ class ToolContext:
     # Verified propose_test results: a test cost in the submitted plan must match one of these.
     test_estimates: list[dict[str, Any]] = field(default_factory=list)
     vision: Any = None  # VisionClient for inspect_creative; None disables it
+    result_limit: int = 120_000  # characters per tool result (Settings.tool_result_limit)
+    # Failed calls in this case: exact repeats are not run again, and a tool that keeps failing is
+    # stopped. First eval run: five propose_test calls with invented terms filled the context.
+    failed_calls: dict[str, str] = field(default_factory=dict)
+    failures_by_tool: dict[str, int] = field(default_factory=dict)
+
+
+MAX_FAILURES_PER_TOOL = 3
+GIVE_UP_ADVICE = {
+    proposal.SPEC.name: "Propose the test in submit_plan without estimated_cost_usd and fits_deadline (leave them null) "
+                        "and say in the rationale that no verified price or date was available.",
+    compare.SPEC.name: "Report only the recorded tests you could analyze; propose a new test if one is needed.",
+}
 
 
 @dataclass
@@ -46,7 +60,29 @@ def specs(include_vision: bool = True) -> list[ToolSpec]:
     return tools + [plan.SPEC]
 
 
+def _call_key(call: ToolCall) -> str:
+    return call.name + ":" + json.dumps(call.input or {}, sort_keys=True, ensure_ascii=False)
+
+
 def run_read_tool(ctx: ToolContext, call: ToolCall) -> ToolOutcome:
+    key = _call_key(call)
+    if key in ctx.failed_calls:
+        ctx.trace.event("tool_call", tool=call.name, input=call.input, error="repeated failing call", blocked=True)
+        return ToolOutcome(envelope.error(call.name, f"not run: this exact call already failed ({ctx.failed_calls[key][:300]}). "
+                                          "Change the input, or move on without it."), True, [])
+    if ctx.failures_by_tool.get(call.name, 0) >= MAX_FAILURES_PER_TOOL:
+        ctx.trace.event("tool_call", tool=call.name, input=call.input, error="tool stopped after repeated failures", blocked=True)
+        return ToolOutcome(envelope.error(call.name, f"not run: {call.name} failed {MAX_FAILURES_PER_TOOL} times in this case; stop calling it. "
+                                          + GIVE_UP_ADVICE.get(call.name, "Continue with the evidence you have.")), True, [])
+    outcome = _run(ctx, call)
+    failed = outcome.is_error or (call.name == proposal.SPEC.name and '"verified_terms": false' in outcome.content)
+    if failed:
+        ctx.failed_calls[key] = outcome.content
+        ctx.failures_by_tool[call.name] = ctx.failures_by_tool.get(call.name, 0) + 1
+    return outcome
+
+
+def _run(ctx: ToolContext, call: ToolCall) -> ToolOutcome:
     started = time.time()
     entry = READ_TOOLS.get(call.name)
     if entry is None:
@@ -64,6 +100,11 @@ def run_read_tool(ctx: ToolContext, call: ToolCall) -> ToolOutcome:
         ):
             ctx.test_estimates.append(data)
         content, flags = envelope.wrap(call.name, data)
+        if len(content) > ctx.result_limit:
+            msg = (f"result too large for this model's context ({len(content):,} characters, limit {ctx.result_limit:,}). "
+                   "Ask for fewer sections at a time (the default sections are compact) or filter with scope_ids and ad_ids.")
+            ctx.trace.event("tool_call", tool=call.name, input=call.input, error="result too large", output_chars=len(content))
+            return ToolOutcome(envelope.error(call.name, msg), True, [])
         ctx.trace.event(
             "tool_call", tool=call.name, input=call.input, output=data, injection_flags=flags,
             output_chars=len(content), ms=round(1000 * (time.time() - started)),

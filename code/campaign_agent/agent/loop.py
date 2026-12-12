@@ -13,6 +13,7 @@ from typing import Any
 from ..data.cutoff import CutoffView
 from ..data.ids import SourceRegistry
 from ..data.store import CaseRequest, Store
+from ..guard import advice
 from ..guard.fallback import fallback_plan
 from ..guard.fixer import apply_fixes
 from ..guard.validator import validate_plan
@@ -23,6 +24,9 @@ from .llm import FatalLLMError, RefusalError, SessionFactory
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
 MAX_NUDGES = 2
+CONTEXT_WARN = 0.70  # share of the context window: tell the model to submit now
+CONTEXT_STOP = 0.90  # stop before the server overflows
+SHRINK_RATIO = 0.70  # the prompt shrank this much although messages only grow: the server dropped history
 
 
 def load_system_prompt(version: str) -> str:
@@ -91,12 +95,22 @@ def _test_cost_findings(plan: dict[str, Any], ctx) -> list[dict[str, str]]:
     return out
 
 
-def _rejection_message(findings: list[dict[str, str]]) -> str:
+def _rejection_message(findings: list[dict[str, str]], view=None, plan=None) -> str:
     lines = [f"- [{f['code']}] {f['path'] + ': ' if f['path'] else ''}{f['message']}" for f in findings]
-    return (
+    msg = (
         "Plan rejected by validation. Fix these problems and call submit_plan again with the full plan:\n"
         + "\n".join(lines)
     )
+    if view is not None and plan is not None:
+        # First eval run: after a guardrail rejection the model dropped the scope or reshuffled
+        # amounts instead of moving to the fundable ad there. Show it what is fundable.
+        msg += ("\n\nWhen you remove or cut an allocation, consider moving the money to a fundable cell instead of "
+                "leaving it unallocated.\n" + advice.describe(advice.fundable_cells(view, plan)))
+    return msg
+
+
+def _prompt_tokens(usage: dict[str, int]) -> int:
+    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
 
 
 TRUNCATED_STOPS = {"max_tokens", "length"}
@@ -143,7 +157,7 @@ def run_case(request: CaseRequest, store: Store, settings, session_factory: Sess
 def _run_case(request: CaseRequest, store: Store, settings, session_factory: SessionFactory, trace: CaseTrace, vision=None) -> CaseResult:
     view = CutoffView(store, request)
     sources = SourceRegistry(view)
-    ctx = registry.ToolContext(view, sources, trace, vision=vision)
+    ctx = registry.ToolContext(view, sources, trace, vision=vision, result_limit=settings.tool_result_limit)
     system = load_system_prompt(settings.prompt_version)
     session = session_factory(system, registry.specs(include_vision=vision is not None), settings.agent_effort)
     trace.event(
@@ -160,6 +174,9 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
     nudges = repairs = 0
     turn = 0
     used_tokens = 0
+    window = settings.context_window_tokens
+    last_prompt = 0
+    warned_context = nudged_unspent = False
     case_started = time.time()
 
     def finish_fallback(reason: str) -> CaseResult:
@@ -200,6 +217,23 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
             **res.extra,
         )
         used_tokens += _total_tokens(res.usage)
+        prompt = _prompt_tokens(res.usage)
+        if window:
+            if last_prompt > 0.5 * window and prompt < SHRINK_RATIO * last_prompt:
+                # The conversation only grows, so a smaller prompt means the server cut it (first eval
+                # run: 24.4k -> 8.6k tokens, system prompt and data gone, "no performance data").
+                trace.event("error", kind="context_truncated", turn=turn, prompt_tokens=prompt, previous=last_prompt)
+                return finish_fallback(f"the provider truncated the conversation ({last_prompt:,} -> {prompt:,} prompt tokens)")
+            if prompt > CONTEXT_STOP * window:
+                trace.event("error", kind="context_full", turn=turn, prompt_tokens=prompt, window=window)
+                return finish_fallback(f"context window nearly full ({prompt:,} of {window:,} tokens)")
+            if prompt > CONTEXT_WARN * window and not warned_context:
+                warned_context = True
+                session.add_operator_note(
+                    f"The conversation uses {prompt:,} of {window:,} context tokens. Stop gathering data: "
+                    "call submit_plan now with the evidence you already have."
+                )
+        last_prompt = prompt
 
         if res.stop_reason in TRUNCATED_STOPS:
             # The reply hit the output limit: any tool call in it may be incomplete, so none is run.
@@ -250,6 +284,19 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
             findings += _test_cost_findings(plan, ctx)
             ok = not any(f["severity"] == "error" for f in findings)
             trace.event("validation", ok=ok, findings=findings, auto_fixes=auto_fixes, submitted=call.input)
+            unspent = advice.unspent_room(view, plan) if ok and not nudged_unspent else []
+            if unspent:
+                # Once per case: an accepted plan that leaves fundable room unspent goes back with the
+                # room listed. First eval run: empty plans and $80 of a $120 cap were accepted.
+                nudged_unspent = True
+                trace.event("validation_hint", kind="unspent_fundable_room", cells=unspent, unallocated=plan["unallocated_budget_usd"])
+                results.append((call.id, (
+                    f"Not accepted yet: ${plan['unallocated_budget_usd']:g} is unallocated while fundable cells still have room.\n"
+                    + advice.describe(unspent)
+                    + "\nFund them up to their room, or, if holding money back is right (the question asks for it, or the "
+                    "evidence settles after the deadline), resubmit with that reason stated in the rationale; the same plan "
+                    "is then accepted."), True))
+                continue
             if ok:
                 accepted_plan = plan
                 results.append((call.id, json.dumps({"status": "accepted", "auto_fixes": [f["message"] for f in auto_fixes]}), False))
@@ -257,7 +304,7 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
                 repairs += 1
                 errors = [f for f in findings if f["severity"] == "error"]
                 trace.event("repair", round=repairs, errors=errors)
-                results.append((call.id, _rejection_message(errors), True))
+                results.append((call.id, _rejection_message(errors, view, plan), True))
 
         if accepted_plan is not None:
             trace.event("final", status="accepted", turns=turn, repairs=repairs, plan=accepted_plan)

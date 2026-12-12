@@ -75,7 +75,9 @@ def run(ctx, args: dict[str, Any]) -> dict[str, Any]:
     cid = args.get("comparison_id")
     rows = view.ab_test(cid)
     if not rows:
-        raise ValueError(f"{cid!r} is not a recorded test of this case available by the cutoff")
+        known = sorted({r["comparison_id"] for r in view.ab_tests([d["delivery_id"] for d in view.deliveries()])})
+        raise ValueError(f"{cid!r} is not a recorded test of this case available by the cutoff; recorded tests: {known or 'none'}"
+                         + ("" if known else ". With no recorded test, propose one in submit_plan instead (status proposed)."))
     by_arm: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
         by_arm.setdefault(r["arm_id"], []).append(r)
