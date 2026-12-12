@@ -38,3 +38,7 @@ node_modules/
 .vscode/
 .DS_Store
 Thumbs.db
+# Solution run artifacts (traces ship inside code.zip, not in git)
+/code/.cache/
+/code/traces/
+/code/runs/

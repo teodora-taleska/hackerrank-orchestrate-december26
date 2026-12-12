@@ -67,6 +67,16 @@ def apply_fixes(plan: dict[str, Any], view: CutoffView, registry: SourceRegistry
                 cmp_["available_for_test_usd"] = _num(unallocated)
                 cmp_["fits_budget"] = cost <= unallocated + 1e-6
 
+    # Citations: drop invented or out-of-scope IDs when real ones remain (the validator rejects a
+    # plan whose citations are all invalid); clear an invalid source_id on a creative recommendation.
+    refs = fixed.get("evidence_refs_json", [])
+    valid = [r for r in refs if registry.check(r.get("source_id")).ok]
+    if valid:
+        fixed["evidence_refs_json"] = valid
+    for rec in fixed.get("creative_recommendations_json", []):
+        if rec.get("source_id") is not None and not registry.check(rec["source_id"]).ok:
+            rec.pop("source_id")
+
     # Rationale: one line, bounded.
     rationale = re.sub(r"\s+", " ", str(fixed.get("rationale", ""))).strip()
     if len(rationale) > MAX_RATIONALE_CHARS:

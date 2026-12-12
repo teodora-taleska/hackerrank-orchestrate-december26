@@ -11,6 +11,7 @@ The solution goes in `code/`. The Python starter files (`code/main.py`, `code/ev
 ## Commands
 
 - Run the solution (README entry point): `py code/main.py` on Windows, or `python3 code/main.py`. It must write `output.csv` at the repo root.
+- Partial runs need `--output`, for example `code/.venv/Scripts/python code/main.py --requests sample_marketing_requests.csv --output code/runs/sample_output.csv --trace-dir code/runs/sample_traces`. The provider is set by `LLM_PROVIDER`, `LLM_MODEL` and `LLM_BASE_URL` (see `code/README.md`).
 - Set up once, from `code/`: `py -m venv .venv`, then `.venv/Scripts/python -m pip install -r requirements.txt`.
 - Tests (no model calls, about 2 s): `.venv/Scripts/python -m pytest -q tests` from `code/`. A single test: `... -m pytest -q tests/test_guard.py::test_rejects_guardrail_breach`.
 - The tests use `dataset/sample_output.csv` only as a regression oracle. Agent code must never read it.

@@ -55,12 +55,28 @@ def test_rejects_cap_and_budget_violations(store, sample_requests, sample_answer
     assert {"cap_exceeded", "over_budget"} <= set(codes)
 
 
-def test_rejects_unknown_and_future_sources(store, sample_requests, sample_answers):
+def test_invalid_citations_are_dropped_when_real_ones_remain(store, sample_requests, sample_answers):
     plan, view = _case01(store, sample_requests, sample_answers)
+    real = len(plan["evidence_refs_json"])
     plan["evidence_refs_json"].append({"source_id": "outcome-report_99999", "detail": "made up"})
     plan["evidence_refs_json"].append({"source_id": "scope_46", "detail": "another case's scope"})
-    errors = [f for f in validate_plan(plan, view).errors if f.code == "bad_source"]
-    assert len(errors) == 2
+    plan["creative_recommendations_json"][0]["source_id"] = "cell_01"
+    result = validate_plan(plan, view)
+    assert result.ok
+    assert [f.code for f in result.fixable].count("bad_source") == 3
+    fixed = apply_fixes(plan, view)
+    assert len(fixed["evidence_refs_json"]) == real
+    assert "source_id" not in fixed["creative_recommendations_json"][0]
+    assert validate_plan(fixed, view).ok and not validate_plan(fixed, view).fixable
+
+
+def test_plan_with_only_invalid_citations_is_rejected(store, sample_requests, sample_answers):
+    plan, view = _case01(store, sample_requests, sample_answers)
+    plan["evidence_refs_json"] = [{"source_id": "cell_01", "detail": "x"}, {"source_id": "cell_02", "detail": "y"}]
+    codes = _codes(validate_plan(plan, view), "error")
+    assert "no_valid_evidence" in codes and "bad_source" in codes
+    # The fixer leaves an all-invalid list alone, so the rejection stands until the agent repairs it.
+    assert "no_valid_evidence" in _codes(validate_plan(apply_fixes(plan, view), view), "error")
 
 
 def test_rejects_foreign_scope_and_peer_ad(store, sample_requests, sample_answers):

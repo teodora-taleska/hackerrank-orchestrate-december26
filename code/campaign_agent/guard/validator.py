@@ -191,17 +191,24 @@ def validate_plan(plan: dict[str, Any], view: CutoffView, registry: SourceRegist
                 result.add("warning", f"empty_{name}", f"{name} is empty", path)
 
     # 5. Evidence and creative sources -----------------------------------------------------------
+    # An invented or out-of-scope citation supports nothing, so dropping it never changes a decision:
+    # the fixer removes it when real citations remain. With no real citation left, the plan must be
+    # repaired, because a plan with no checkable evidence cannot be accepted.
+    valid_refs = sum(registry.check(r.source_id).ok for r in row.evidence_refs)
     for i, ref in enumerate(row.evidence_refs):
         check = registry.check(ref.source_id)
         if not check.ok:
-            result.add("error", "bad_source", f"{ref.source_id}: {check.reason}", f"evidence_refs[{i}]")
+            severity = "fixable" if valid_refs else "error"
+            result.add(severity, "bad_source", f"{ref.source_id}: {check.reason}", f"evidence_refs[{i}]")
     for i, rec in enumerate(row.creative_recommendations):
         path = f"creative_recommendations[{i}]"
         if rec.ad_variant_id is not None and registry.kind(rec.ad_variant_id) not in ("ad", "peer_ad"):
             result.add("error", "creative_unknown_ad", f"{rec.ad_variant_id} is not an ad of this case", path)
         if rec.source_id is not None and not registry.check(rec.source_id).ok:
-            result.add("error", "bad_source", f"{rec.source_id}: {registry.check(rec.source_id).reason}", path)
-    if row.allocations and not row.evidence_refs:
+            result.add("fixable", "bad_source", f"{rec.source_id}: {registry.check(rec.source_id).reason} (source_id will be cleared)", path)
+    if row.evidence_refs and not valid_refs:
+        result.add("error", "no_valid_evidence", "none of the cited source IDs exist in this case's evidence; cite IDs returned by the tools")
+    elif row.allocations and not row.evidence_refs:
         result.add("error", "no_evidence", "funded plans must cite evidence")
 
     # 6. Rationale hygiene -----------------------------------------------------------------------

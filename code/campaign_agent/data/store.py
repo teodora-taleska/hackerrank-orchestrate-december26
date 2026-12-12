@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import re
 import sqlite3
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -83,10 +84,12 @@ class Store:
             uri = (self.dataset_dir / f"{table}.sqlite").resolve().as_uri() + "?mode=ro"
             self.db.execute(f"ATTACH DATABASE ? AS {table}", (uri,))
         self._briefs: dict[str, Brief] | None = None
+        self._lock = threading.Lock()  # one shared connection; case workers run in threads
 
     # -- generic -------------------------------------------------------------
     def query(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
-        return [dict(r) for r in self.db.execute(sql, params).fetchall()]
+        with self._lock:
+            return [dict(r) for r in self.db.execute(sql, params).fetchall()]
 
     # -- requests --------------------------------------------------------------
     def load_requests(self, filename: str = "marketing_requests.csv") -> list[CaseRequest]:

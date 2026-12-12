@@ -174,7 +174,7 @@ Each step ends with something testable. Model calls start only at step 5.
 2. **Data layer and cutoff view,** with tests that reproduce the DATA_NOTES §8 traces (`case_01`, `case_03`, `case_12`, `case_13`) exactly, including the excluded post-cutoff rows. *(Done: all 270 sample metric entries reproduce exactly.)*
 3. **Domain:** metrics, stats, limits, tolerance and pending-cannot-change helpers, with unit tests. *(Done, except the pending-cannot-change helper, which moves to step 5.)*
 4. **Guard and writer:** schema, validator, fixer and CSV writer. Acceptance test: all 37 rows of `sample_output.csv` pass the validator, and a writer round trip is byte-stable. *(Done: 37 of 37 pass with no errors; 16 tests green.)*
-5. **Agent loop** with `get_client_brief`, `query_performance` and `submit_plan` only. Run the 4 traced samples, read the traces, and tune the system prompt.
+5. **Agent loop** with `get_client_brief`, `query_performance` and `submit_plan` only. Run the 4 traced samples, read the traces, and tune the system prompt. *(Code done 2026-12-12: provider adapters, loop, tools, prompt v1, a minimal fallback, and `main.py`, tested with a scripted model. The prompt tuning on a capable model waits for credentials.)*
 6. **`compare_variants` and `propose_test`.** Run the samples that have comparisons (`case_01`, `case_30`, `case_32`–`case_34`, `case_636`, `case_637`).
 7. **`inspect_creative`:** images first, then video frames. Run the creative samples and the Amul Nashik check.
 8. **Repair loop and fallback,** plus loop limits and per-case error isolation.
