@@ -11,7 +11,9 @@ The solution goes in `code/`. The Python starter files (`code/main.py`, `code/ev
 ## Commands
 
 - Run the solution (README entry point): `py code/main.py` on Windows, or `python3 code/main.py`. It must write `output.csv` at the repo root.
-- No build, lint or test tooling exists yet. Once one is added, document it here and in the solution README in `code/`.
+- Set up once, from `code/`: `py -m venv .venv`, then `.venv/Scripts/python -m pip install -r requirements.txt`.
+- Tests (no model calls, about 2 s): `.venv/Scripts/python -m pytest -q tests` from `code/`. A single test: `... -m pytest -q tests/test_guard.py::test_rejects_guardrail_breach`.
+- The tests use `dataset/sample_output.csv` only as a regression oracle. Agent code must never read it.
 
 ## Rules that constrain the implementation
 

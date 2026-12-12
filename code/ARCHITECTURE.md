@@ -170,10 +170,10 @@ All live in `code/prompts/` as versioned files.
 
 Each step ends with something testable. Model calls start only at step 5.
 
-1. **Scaffolding:** `config.py`, `requirements.txt`, `.env.example`, tracing skeleton, and disk cache.
-2. **Data layer and cutoff view,** with tests that reproduce the DATA_NOTES §8 traces (`case_01`, `case_03`, `case_12`, `case_13`) exactly, including the excluded post-cutoff rows.
-3. **Domain:** metrics, stats, limits, tolerance and pending-cannot-change helpers, with unit tests.
-4. **Guard and writer:** schema, validator, fixer and CSV writer. Acceptance test: all 37 rows of `sample_output.csv` pass the validator, and a writer round trip is byte-stable.
+1. **Scaffolding:** `config.py`, `requirements.txt`, `env.example`, tracing skeleton, and disk cache. *(Done 2026-12-12.)*
+2. **Data layer and cutoff view,** with tests that reproduce the DATA_NOTES §8 traces (`case_01`, `case_03`, `case_12`, `case_13`) exactly, including the excluded post-cutoff rows. *(Done: all 270 sample metric entries reproduce exactly.)*
+3. **Domain:** metrics, stats, limits, tolerance and pending-cannot-change helpers, with unit tests. *(Done, except the pending-cannot-change helper, which moves to step 5.)*
+4. **Guard and writer:** schema, validator, fixer and CSV writer. Acceptance test: all 37 rows of `sample_output.csv` pass the validator, and a writer round trip is byte-stable. *(Done: 37 of 37 pass with no errors; 16 tests green.)*
 5. **Agent loop** with `get_client_brief`, `query_performance` and `submit_plan` only. Run the 4 traced samples, read the traces, and tune the system prompt.
 6. **`compare_variants` and `propose_test`.** Run the samples that have comparisons (`case_01`, `case_30`, `case_32`–`case_34`, `case_636`, `case_637`).
 7. **`inspect_creative`:** images first, then video frames. Run the creative samples and the Amul Nashik check.
@@ -183,6 +183,8 @@ Each step ends with something testable. Model calls start only at step 5.
 11. **Full 500-case run,** then `evaluation.md`, `usage_report.md`, the solution README, and `code.zip` packaging per SUBMISSION.md.
 
 ## 11. Open decisions
+
+- **LLM provider (decided 2026-12-12: pluggable).** Credits may come from a third-party environment that offers several providers, so `agent/llm.py` will sit behind one interface with two adapters: the Anthropic SDK (default, `claude-opus-5-5`) and an OpenAI-compatible client (covers OpenAI, xAI and local Ollama). Selected by `LLM_PROVIDER`, `LLM_MODEL` and `LLM_BASE_URL`. Tools, validator and traces are the same for every provider; `usage_report.md` lists whichever provider and model the final run used.
 
 - **Effort per role.** The model is decided (Opus 5.5 everywhere). Effort is still to be tuned on the samples: `high` for the agent and `medium` for creative inspection to start.
 - **Size of the trace shipped in `code.zip`:** full tool outputs or digests plus references.

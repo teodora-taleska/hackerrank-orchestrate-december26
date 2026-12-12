@@ -289,7 +289,7 @@ To test whether these rules generalize, every funded row in `sample_output.csv` 
 - 59 of 59 are in an `eligible = 1` scope.
 - 59 of 59 have a `confirmed` primary metric and a `confirmed` secondary metric with `meets_limit: true`.
 - No ineligible scope appears anywhere in `decision_metrics_json`.
-- 50 of 59 allocations equal exactly min(scope cap, latest applicable ad limit). The other 9 are below their bound because the budget ran out.
+- 50 of 59 allocations equal exactly min(scope cap, latest applicable ad limit). Of the other 9, 8 are below their bound because the budget ran out, and 1 (`case_16` `ad_70`) because another ad already used part of the shared scope cap.
 
 ## 9. Inferred decision rules
 
@@ -306,15 +306,16 @@ These are inferred from the traces and the 37-case check above, not stated in th
    - In each eligible scope, pick the best passing ad on the goal metric.
    - Fund it up to min(remaining budget, scope `max_spend_usd`, latest applicable `ad_limits.max_spend_usd`), in whole dollars.
    - When the budget can't cover every scope, fill in order of goal-metric efficiency.
-   - One funded ad per scope in the traced cases.
-5. **When to leave budget unallocated:**
+   - **The scope cap is shared by all ads in the scope.** Two samples fund two ads in one scope: `case_16` gives `scope_93` $30 for `ad_69` (its own $30 ad limit) and $45 for `ad_70`, filling the $75 scope cap together; `case_26` funds two ads in `scope_70` for $75 against a $105 cap, cut by budget. So each cell is capped at min(scope cap, ad limit), and the sum over a scope is capped at the scope cap. No sample exceeds either.
+5. **Peer evidence can be cited, never funded.** `case_33` cites `delivery_736`, a Meesho peer delivery in `scope_273` (no case), as a benchmark that isn't comparable (different flight and offer).
+6. **When to leave budget unallocated:**
    - No passing ad in a scope.
    - Caps add up to less than the budget.
    - The relevant evidence settles after the decision deadline.
    - Budget is never moved into ineligible scopes, peer ads, or past a cap. `unallocated = budget − sum of allocations` exactly.
-6. **When to propose a test:** when the question asks for one, or when a creative change has segment-level or comparison support but no settled outcome proof. The test names its arms, what varies, what's held fixed, and a decision rule on the primary metric **and** the guardrail. Add `estimated_cost_usd`, `available_for_test_usd` (budget − rollout) and `fits_budget` only when prices are given, and `fits_deadline` only when a result date is given. A proposed test never reduces `unallocated_budget_usd`.
-7. **Analyzed comparison:** credit the varied element only when `held_fixed` covers everything else and the assignment text doesn't describe contamination. Report both arms on both metrics.
-8. **Pending evidence that can't change the decision** should be called out explicitly. Examples: the pending option already loses on the goal metric (`case_01` Seattle text), or it settles after the deadline (`case_13` West Coast).
+7. **When to propose a test:** when the question asks for one, or when a creative change has segment-level or comparison support but no settled outcome proof. The test names its arms, what varies, what's held fixed, and a decision rule on the primary metric **and** the guardrail. Add `estimated_cost_usd`, `available_for_test_usd` (budget − rollout) and `fits_budget` only when prices are given, and `fits_deadline` only when a result date is given. A proposed test never reduces `unallocated_budget_usd`.
+8. **Analyzed comparison:** credit the varied element only when `held_fixed` covers everything else and the assignment text doesn't describe contamination. Report both arms on both metrics.
+9. **Pending evidence that can't change the decision** should be called out explicitly. Examples: the pending option already loses on the goal metric (`case_01` Seattle text), or it settles after the deadline (`case_13` West Coast).
 
 ## 10. Unexplained or ambiguous in the worked answers
 

@@ -1,0 +1,37 @@
+"""Run settings, read from environment variables only (no secrets in files)."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+CODE_DIR = Path(__file__).resolve().parent.parent
+REPO_ROOT = CODE_DIR.parent
+
+
+def _env(name: str, default: str | None = None) -> str | None:
+    value = os.environ.get(name)
+    return value if value not in (None, "") else default
+
+
+@dataclass(frozen=True)
+class Settings:
+    dataset_dir: Path = field(default_factory=lambda: Path(_env("CAMPAIGN_DATASET_DIR", str(REPO_ROOT / "dataset"))))
+    output_path: Path = field(default_factory=lambda: Path(_env("CAMPAIGN_OUTPUT_PATH", str(REPO_ROOT / "output.csv"))))
+    cache_dir: Path = field(default_factory=lambda: Path(_env("CAMPAIGN_CACHE_DIR", str(CODE_DIR / ".cache"))))
+    trace_dir: Path = field(default_factory=lambda: Path(_env("CAMPAIGN_TRACE_DIR", str(CODE_DIR / "traces"))))
+    # LLM settings. The provider is pluggable; credentials are read by the provider adapter from its own env var.
+    llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "anthropic"))
+    llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "claude-opus-5-5"))
+    llm_base_url: str | None = field(default_factory=lambda: _env("LLM_BASE_URL"))
+    agent_effort: str = field(default_factory=lambda: _env("AGENT_EFFORT", "high"))
+    vision_effort: str = field(default_factory=lambda: _env("VISION_EFFORT", "medium"))
+    max_workers: int = field(default_factory=lambda: int(_env("MAX_WORKERS", "4")))
+    max_turns: int = field(default_factory=lambda: int(_env("MAX_TURNS", "20")))
+    max_repair_rounds: int = field(default_factory=lambda: int(_env("MAX_REPAIR_ROUNDS", "2")))
+    prompt_version: str = field(default_factory=lambda: _env("PROMPT_VERSION", "v1"))
+
+
+def load_settings() -> Settings:
+    return Settings()
