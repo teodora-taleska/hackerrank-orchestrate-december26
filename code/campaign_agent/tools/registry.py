@@ -4,18 +4,20 @@ write, fetch URLs or touch paths outside the dataset."""
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from ..agent.llm import ToolCall, ToolSpec
 from ..data.cutoff import CutoffView
 from ..data.ids import SourceRegistry
 from ..tracing.trace import CaseTrace
-from . import brief, envelope, performance, plan
+from . import brief, compare, envelope, performance, plan, proposal
 
 READ_TOOLS: dict[str, tuple[ToolSpec, Callable[[Any, dict], Any]]] = {
     brief.SPEC.name: (brief.SPEC, brief.run),
     performance.SPEC.name: (performance.SPEC, performance.run),
+    compare.SPEC.name: (compare.SPEC, compare.run),
+    proposal.SPEC.name: (proposal.SPEC, proposal.run),
 }
 SUBMIT = plan.SPEC.name
 
@@ -25,6 +27,8 @@ class ToolContext:
     view: CutoffView
     registry: SourceRegistry
     trace: CaseTrace
+    # Verified propose_test results: a test cost in the submitted plan must match one of these.
+    test_estimates: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -48,6 +52,10 @@ def run_read_tool(ctx: ToolContext, call: ToolCall) -> ToolOutcome:
         return ToolOutcome(content, True, [])
     try:
         data = entry[1](ctx, call.input or {})
+        if call.name == proposal.SPEC.name and data.get("verified_terms") and (
+            "estimated_cost_usd" in data or data.get("fits_deadline") is not None
+        ):
+            ctx.test_estimates.append(data)
         content, flags = envelope.wrap(call.name, data)
         ctx.trace.event(
             "tool_call", tool=call.name, input=call.input, output=data, injection_flags=flags,

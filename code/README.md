@@ -54,8 +54,8 @@ They check that the metric engine reproduces all 270 metric entries in `dataset/
 | `campaign_agent/output/` | CSV writer (exact header, UTF-8, LF, compact JSON) |
 | `campaign_agent/tracing/`, `cache/` | Per-case JSONL traces, usage report, and response cache |
 | `campaign_agent/agent/` | Model adapters (`llm.py`) and the agent loop (`loop.py`) |
-| `campaign_agent/tools/` | `get_client_brief`, `query_performance`, `submit_plan`, and the data envelope with the injection scanner |
+| `campaign_agent/tools/` | `get_client_brief`, `query_performance`, `compare_variants` (arm metrics, lift, Fisher tests, Wilson intervals, design checks), `propose_test` (cost, budget fit, per-arm affordability and schedule from verified quotes), `submit_plan`, and the data envelope with the injection scanner |
 | `campaign_agent/prompts/` | Versioned system prompt |
 | `campaign_agent/guard/fallback.py` | Conservative code-computed plan, used only when the agent fails |
 
-Still to build: `compare_variants`, `propose_test`, `inspect_creative`, the evaluator, the adversarial suite and the full run (ARCHITECTURE.md §10, steps 6–11).
+Still to build: `inspect_creative`, the evaluator, the adversarial suite and the full run (ARCHITECTURE.md §10, steps 7–11).

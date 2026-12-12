@@ -184,3 +184,30 @@ def test_invented_citation_is_dropped_and_traced(tmp_path, store, sample_request
     assert all(r["source_id"] != "cell_01" for r in res.plan["evidence_refs_json"])
     validation = next(e for e in read_trace(trace.path) if e["event"] == "validation")
     assert any(f["code"] == "bad_source" and "cell_01" in f["message"] for f in validation["auto_fixes"])
+
+
+def _sample_plan(sample_answers, case_id):
+    a = sample_answers[case_id]
+    return {
+        "allocations": [{"ad_variant_id": x["ad_variant_id"], "scope_id": x["scope"]["scope_id"], "allocation_usd": x["allocation_usd"]} for x in a["allocations_json"]],
+        "metric_cells": [{"ad_variant_id": x["ad_variant_id"], "scope_id": x["scope"]["scope_id"]} for x in a["decision_metrics_json"]],
+        "creative_recommendations": a["creative_recommendations_json"],
+        "comparisons": [{k: v for k, v in c.items() if k not in ("available_for_test_usd", "fits_budget")} for c in a["comparisons_json"]],
+        "evidence_refs": a["evidence_refs_json"],
+        "rationale": a["rationale"],
+    }
+
+
+def test_test_cost_must_come_from_propose_test(tmp_path, store, sample_requests, sample_answers):
+    plan = _sample_plan(sample_answers, "case_636")
+    priced = {"arms": ["A", "B"], "planned_rollout_usd": 90,
+              "media_price": {"amount_usd": 25, "basis": "per_arm", "quote": "$25 of media for each arm", "source_id": "case_636"}}
+    # Without propose_test the cost is rejected; after calling it, the same plan is accepted.
+    client = ScriptedClient([[("submit_plan", plan)], [("propose_test", priced)], [("submit_plan", plan)]])
+    trace = _trace(tmp_path, "case_636")
+    res = run_case(sample_requests["case_636"], store, _settings(tmp_path), _factory(client), trace)
+    assert res.status == "accepted" and res.repairs == 1
+    repair = next(e for e in read_trace(trace.path) if e["event"] == "repair")
+    assert [e["code"] for e in repair["errors"]] == ["unverified_test_cost"]
+    test = next(c for c in res.plan["comparisons_json"] if c["status"] == "proposed")
+    assert (test["estimated_cost_usd"], test["available_for_test_usd"], test["fits_budget"]) == (50, 60, True)

@@ -99,8 +99,12 @@ def _primary_value(objective: str, spend: float, outcomes: int, request) -> floa
 
 
 def compute_cell(view: CutoffView, ad_id: str, scope_id: str) -> CellMetrics:
+    return compute_for_deliveries(view, view.deliveries([scope_id], [ad_id]), ad_id, scope_id)
+
+
+def compute_for_deliveries(view: CutoffView, deliveries: list[dict[str, Any]], ad_id: str, scope_id: str) -> CellMetrics:
+    """Metrics over an explicit set of deliveries (an ad x scope cell, or one arm of a test)."""
     request = view.request
-    deliveries = view.deliveries([scope_id], [ad_id])
     delivery_ids = [d["delivery_id"] for d in deliveries]
     spend = float(sum(d["spend_usd"] for d in deliveries))
     sources: dict[str, list[str]] = {"deliveries": delivery_ids, "outcome_reports": [], "secondary_reports": []}

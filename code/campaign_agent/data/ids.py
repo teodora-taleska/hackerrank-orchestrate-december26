@@ -60,6 +60,30 @@ class SourceRegistry:
             "not found in this case's evidence available by the cutoff (unknown, another case's, or published after as_of)",
         )
 
+    def text_for(self, source_id: str) -> str | None:
+        """Free text behind a source ID, for checking that a quoted term really appears there."""
+        v = self.view
+        kind = self.kind(source_id)
+        if kind == "case":
+            return v.request.question
+        if kind == "brief":
+            brief = v.store.brief(source_id)
+            return brief.text if brief else None
+        if kind == "ad_limit":
+            row = next((r for r in v.ad_limits(include_future=True) if r["limit_id"] == source_id), None)
+            return row["reason"] if row else None
+        if kind == "ab_test":
+            rows = v.ab_test(source_id)
+            return " ".join(" ".join(filter(None, (r["assignment_method"], r["changed_element"], r["held_fixed"]))) for r in rows)
+        if kind in ("outcome_report", "peer_outcome_report"):
+            ids = list(self._deliveries) + [d["delivery_id"] for d in v.peer_deliveries()]
+            row = next((r for r in v.outcome_reports(ids) if r["report_id"] == source_id), None)
+            return row["measurement_definition"] if row else None
+        if kind in ("ad", "peer_ad"):
+            row = next(iter(v.ads([source_id])), None)
+            return " ".join(filter(None, (row["ad_copy"], row["cta"]))) if row else None
+        return None
+
     @cached_property
     def comparison_arms(self) -> dict[str, set[str]]:
         arms: dict[str, set[str]] = {}

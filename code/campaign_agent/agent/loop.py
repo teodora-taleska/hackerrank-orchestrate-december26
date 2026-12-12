@@ -69,6 +69,27 @@ def request_message(request: CaseRequest) -> str:
     )
 
 
+def _test_cost_findings(plan: dict[str, Any], ctx) -> list[dict[str, str]]:
+    """A proposed test's cost and deadline verdict must come from a verified propose_test result."""
+    out = []
+    for i, cmp_ in enumerate(plan.get("comparisons_json", [])):
+        if cmp_.get("status") != "proposed":
+            continue
+        cost = cmp_.get("estimated_cost_usd")
+        if cost is not None and not any(abs(e["estimated_cost_usd"] - cost) < 0.006 for e in ctx.test_estimates):
+            out.append({
+                "severity": "error", "code": "unverified_test_cost", "path": f"comparisons[{i}]",
+                "message": f"estimated_cost_usd {cost} was not computed by propose_test with verified quotes; call propose_test and use its result",
+            })
+        fits = cmp_.get("fits_deadline")
+        if fits is not None and not any(e.get("fits_deadline") == fits for e in ctx.test_estimates):
+            out.append({
+                "severity": "error", "code": "unverified_deadline", "path": f"comparisons[{i}]",
+                "message": "fits_deadline must come from a propose_test result that scheduled the test",
+            })
+    return out
+
+
 def _rejection_message(findings: list[dict[str, str]]) -> str:
     lines = [f"- [{f['code']}] {f['path'] + ': ' if f['path'] else ''}{f['message']}" for f in findings]
     return (
@@ -158,8 +179,10 @@ def run_case(request: CaseRequest, store: Store, settings, session_factory: Sess
                 repairs += 1
                 continue
             findings = [f.to_dict() for f in validation.findings]
-            trace.event("validation", ok=validation.ok, findings=findings, auto_fixes=auto_fixes, submitted=call.input)
-            if validation.ok:
+            findings += _test_cost_findings(plan, ctx)
+            ok = not any(f["severity"] == "error" for f in findings)
+            trace.event("validation", ok=ok, findings=findings, auto_fixes=auto_fixes, submitted=call.input)
+            if ok:
                 accepted_plan = plan
                 results.append((call.id, json.dumps({"status": "accepted", "auto_fixes": [f["message"] for f in auto_fixes]}), False))
             else:
