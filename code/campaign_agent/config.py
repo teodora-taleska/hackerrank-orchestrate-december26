@@ -32,6 +32,10 @@ class Settings:
     max_workers: int = field(default_factory=lambda: int(_env("MAX_WORKERS", "4")))
     max_turns: int = field(default_factory=lambda: int(_env("MAX_TURNS", "20")))
     max_repair_rounds: int = field(default_factory=lambda: int(_env("MAX_REPAIR_ROUNDS", "2")))
+    # Per-case guards: total tokens (input incl. cache, plus output) and wall-clock seconds, then fallback.
+    max_case_tokens: int = field(default_factory=lambda: int(_env("MAX_CASE_TOKENS", "600000")))
+    max_case_seconds: int = field(default_factory=lambda: int(_env("MAX_CASE_SECONDS", "1200")))
+    max_tool_calls_per_turn: int = field(default_factory=lambda: int(_env("MAX_TOOL_CALLS_PER_TURN", "8")))
     prompt_version: str = field(default_factory=lambda: _env("PROMPT_VERSION", "v1"))
 
 

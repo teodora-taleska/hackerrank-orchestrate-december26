@@ -11,7 +11,7 @@ from ..agent.llm import ToolCall, ToolSpec
 from ..data.cutoff import CutoffView
 from ..data.ids import SourceRegistry
 from ..tracing.trace import CaseTrace
-from . import brief, compare, creative, envelope, performance, plan, proposal
+from . import brief, compare, creative, envelope, performance, plan, proposal, schema_check
 
 READ_TOOLS: dict[str, tuple[ToolSpec, Callable[[Any, dict], Any]]] = {
     brief.SPEC.name: (brief.SPEC, brief.run),
@@ -53,6 +53,10 @@ def run_read_tool(ctx: ToolContext, call: ToolCall) -> ToolOutcome:
         content = envelope.error(call.name, f"unknown tool {call.name!r}")
         ctx.trace.event("tool_call", tool=call.name, input=call.input, error="unknown tool")
         return ToolOutcome(content, True, [])
+    problems = schema_check.check(call.input or {}, entry[0].input_schema)
+    if problems:
+        ctx.trace.event("tool_call", tool=call.name, input=call.input, error="invalid input", problems=problems)
+        return ToolOutcome(envelope.error(call.name, "invalid input: " + "; ".join(problems)), True, [])
     try:
         data = entry[1](ctx, call.input or {})
         if call.name == proposal.SPEC.name and data.get("verified_terms") and (

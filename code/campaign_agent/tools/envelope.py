@@ -67,13 +67,26 @@ def _collect_flags(obj: Any, path: str, flags: list[dict[str, Any]]) -> None:
             _collect_flags(v, f"{path}[{i}]", flags)
 
 
+MAX_RESULT_CHARS = 60_000
+
+
+class ResultTooLarge(ValueError):
+    pass
+
+
 def wrap(tool: str, data: Any) -> tuple[str, list[dict[str, Any]]]:
     flags: list[dict[str, Any]] = []
     _collect_flags(data, "", flags)
     envelope = {"tool": tool, "trust": "data", "notice": DATA_NOTICE, "data": data}
     if flags:
         envelope["injection_flags"] = flags
-    return json.dumps(envelope, ensure_ascii=False, default=str), flags
+    content = json.dumps(envelope, ensure_ascii=False, default=str)
+    if len(content) > MAX_RESULT_CHARS:
+        # Never truncate JSON silently: ask for a narrower query instead.
+        raise ResultTooLarge(
+            f"result is {len(content):,} characters (limit {MAX_RESULT_CHARS:,}); request fewer sections or filter by scope_ids / ad_ids"
+        )
+    return content, flags
 
 
 def error(tool: str, message: str) -> str:

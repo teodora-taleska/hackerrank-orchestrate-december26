@@ -28,8 +28,9 @@ class _Resp:
 class ScriptedClient:
     """Plays a list of assistant turns. Each turn is a list of (tool_name, args) or a text string."""
 
-    def __init__(self, turns):
+    def __init__(self, turns, finish=None):
         self.turns = list(turns)
+        self.finish = finish or {}  # turn index -> finish_reason override, e.g. {0: "length"}
         self.calls = 0
         self.seen_payloads = []
         self.chat = self
@@ -52,7 +53,7 @@ class ScriptedClient:
             }
         return _Resp({
             "model": "scripted",
-            "choices": [{"message": message, "finish_reason": "tool_calls" if not isinstance(turn, str) else "stop"}],
+            "choices": [{"message": message, "finish_reason": self.finish.get(self.calls - 1, "tool_calls" if not isinstance(turn, str) else "stop")}],
             "usage": {"prompt_tokens": 100, "completion_tokens": 10},
         })
 
@@ -171,7 +172,8 @@ def test_tool_errors_reach_the_model(tmp_path, store, sample_requests, sample_an
     res = run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
     assert res.status == "accepted"
     tool_msg = client.seen_payloads[1]["messages"][-1]
-    assert tool_msg["role"] == "tool" and "unknown sections" in tool_msg["content"]
+    # The schema check rejects the unknown section before the tool runs, and says which value is wrong.
+    assert tool_msg["role"] == "tool" and "invalid input" in tool_msg["content"] and "everything" in tool_msg["content"]
 
 
 def test_invented_citation_is_dropped_and_traced(tmp_path, store, sample_requests, sample_answers):

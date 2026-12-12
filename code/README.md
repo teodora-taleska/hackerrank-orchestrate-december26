@@ -59,6 +59,8 @@ They check that the metric engine reproduces all 270 metric entries in `dataset/
 | `campaign_agent/prompts/` | Versioned agent and vision prompts |
 | `campaign_agent/guard/fallback.py` | Conservative code-computed plan, used only when the agent fails |
 
-Still to build: the evaluator, the adversarial suite and the full run (ARCHITECTURE.md §10, steps 8–11).
+**Guards on every case.** Any unexpected error, a cut-off reply, or running past the turn, repair, token or time budget ends in the code-computed fallback plan, labelled as such in the rationale and the trace. Only setup errors (bad key, unknown model) stop the run. Tool inputs are checked against their schemas before a tool runs, results over 60,000 characters are refused with a request to narrow the query, and at most 8 data tool calls run per turn. The limits are in `env.example`.
+
+Still to build: the evaluator, the adversarial suite and the full run (ARCHITECTURE.md §10, steps 9–11).
 
 Videos are inspected as frames only; audio isn't analyzed, and the agent says so when it matters. `--no-vision` turns creative inspection off for text-only models.

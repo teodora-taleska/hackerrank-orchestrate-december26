@@ -39,16 +39,17 @@ class CaseTrace:
         self.path.write_text("", encoding="utf-8")
         self._seq = 0
 
-    def event(self, kind: str, **payload: Any) -> None:
-        if kind not in EVENT_TYPES:
-            raise ValueError(f"unknown trace event {kind!r}")
+    def event(self, event_type: str, /, **payload: Any) -> None:
+        # Positional-only, so payload fields such as kind= never collide with the event type.
+        if event_type not in EVENT_TYPES:
+            raise ValueError(f"unknown trace event {event_type!r}")
         self._seq += 1
         record = {
             "seq": self._seq,
             "ts": round(time.time(), 3),
             "case_id": self.case_id,
-            "event": kind,
-            **{k: _bounded(v) for k, v in payload.items()},
+            "event": event_type,
+            **{k: _bounded(v) for k, v in payload.items() if k not in ("seq", "ts", "case_id", "event")},
         }
         with self.path.open("a", encoding="utf-8", newline="\n") as fh:
             fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")

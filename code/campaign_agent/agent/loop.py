@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import time
+import traceback
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,7 +99,48 @@ def _rejection_message(findings: list[dict[str, str]]) -> str:
     )
 
 
+TRUNCATED_STOPS = {"max_tokens", "length"}
+
+
+def _total_tokens(usage: dict[str, int]) -> int:
+    return sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+
+
+def _last_resort_plan(request: CaseRequest, reason: str) -> dict[str, Any]:
+    """Used only if the code fallback itself fails: fund nothing, cite the request."""
+    return {
+        "case_id": request.case_id,
+        "allocations_json": [],
+        "unallocated_budget_usd": round(request.budget_usd, 2),
+        "decision_metrics_json": [],
+        "creative_recommendations_json": [],
+        "comparisons_json": [],
+        "evidence_refs_json": [{"source_id": request.case_id, "detail": f"budget ${request.budget_usd:g}"}],
+        "rationale": f"No allocation: the case could not be processed ({reason}), so the whole budget is held back.",
+    }
+
+
 def run_case(request: CaseRequest, store: Store, settings, session_factory: SessionFactory, trace: CaseTrace, vision=None) -> CaseResult:
+    """One case, isolated: any unexpected error ends in a code-computed fallback, never a crashed run.
+    Only FatalLLMError (bad credentials, unknown model) propagates, because every case would fail."""
+    try:
+        return _run_case(request, store, settings, session_factory, trace, vision)
+    except FatalLLMError:
+        raise
+    except Exception as exc:
+        reason = f"internal error: {type(exc).__name__}"
+        trace.event("error", kind="crash", message=f"{type(exc).__name__}: {exc}", traceback=traceback.format_exc(limit=6))
+        try:
+            plan = fallback_plan(CutoffView(store, request), reason)
+        except Exception as inner:
+            trace.event("error", kind="fallback_crash", message=f"{type(inner).__name__}: {inner}")
+            plan = _last_resort_plan(request, reason)
+        trace.event("fallback", reason=reason, findings=[])
+        trace.event("final", status="fallback", reason=reason, plan=plan)
+        return CaseResult(request.case_id, plan, "fallback", reason, 0, 0)
+
+
+def _run_case(request: CaseRequest, store: Store, settings, session_factory: SessionFactory, trace: CaseTrace, vision=None) -> CaseResult:
     view = CutoffView(store, request)
     sources = SourceRegistry(view)
     ctx = registry.ToolContext(view, sources, trace, vision=vision)
@@ -117,6 +159,8 @@ def run_case(request: CaseRequest, store: Store, settings, session_factory: Sess
 
     nudges = repairs = 0
     turn = 0
+    used_tokens = 0
+    case_started = time.time()
 
     def finish_fallback(reason: str) -> CaseResult:
         plan = fallback_plan(view, reason)
@@ -126,6 +170,10 @@ def run_case(request: CaseRequest, store: Store, settings, session_factory: Sess
         return CaseResult(request.case_id, plan, "fallback", reason, turn, repairs)
 
     for turn in range(1, settings.max_turns + 1):
+        if used_tokens > settings.max_case_tokens:
+            return finish_fallback(f"token budget ({settings.max_case_tokens:,}) used up")
+        if time.time() - case_started > settings.max_case_seconds:
+            return finish_fallback(f"time budget ({settings.max_case_seconds} s) used up")
         started = time.time()
         try:
             res = session.step()
@@ -151,6 +199,21 @@ def run_case(request: CaseRequest, store: Store, settings, session_factory: Sess
             ms=round(1000 * (time.time() - started)),
             **res.extra,
         )
+        used_tokens += _total_tokens(res.usage)
+
+        if res.stop_reason in TRUNCATED_STOPS:
+            # The reply hit the output limit: any tool call in it may be incomplete, so none is run.
+            nudges += 1
+            trace.event("error", kind="truncated", turn=turn, tool_calls=len(res.tool_calls))
+            if nudges > MAX_NUDGES:
+                return finish_fallback("replies kept hitting the output limit")
+            note = "Your reply was cut off at the output limit. Send shorter tool calls; keep the plan's rationale and evidence details brief."
+            if res.tool_calls:
+                session.add_tool_results([(c.id, envelope.error(c.name, "not run: " + note), True) for c in res.tool_calls])
+                session.add_operator_note(note)
+            else:
+                session.add_operator_note(note)
+            continue
 
         if not res.tool_calls:
             nudges += 1
@@ -163,8 +226,13 @@ def run_case(request: CaseRequest, store: Store, settings, session_factory: Sess
 
         results: list[tuple[str, str, bool]] = []
         accepted_plan = None
+        reads = 0
         for call in res.tool_calls:
+            if call.name != registry.SUBMIT and reads >= settings.max_tool_calls_per_turn:
+                results.append((call.id, envelope.error(call.name, f"not run: at most {settings.max_tool_calls_per_turn} data tool calls per turn; ask again next turn if still needed"), True))
+                continue
             if call.name != registry.SUBMIT:
+                reads += 1
                 outcome = registry.run_read_tool(ctx, call)
                 results.append((call.id, outcome.content, outcome.is_error))
                 continue
