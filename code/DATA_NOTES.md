@@ -195,3 +195,135 @@ There is **no classic prompt injection**. Searching questions, ad copy, CTAs and
 - `evidence_refs_json` has about 20 refs per case, citing report IDs, `ad-limit_*`, `ab-test_*` and ad IDs.
 - `comparisons_json`: 7 `proposed` and 2 `analyzed` entries. Two proposed entries include `estimated_cost_usd`, `available_for_test_usd` and `fits_budget`.
 - `creative_recommendations_json` sometimes adds `reason` and `source_id`.
+
+## 8. Hand traces of four worked answers
+
+Four sample cases with different outcomes were traced from the raw tables to the expected row in `sample_output.csv`:
+
+- `case_01`: a completed A/B test plus a proposed test.
+- `case_12`: the `net_value` objective with the budget fully spent.
+- `case_13`: nothing funded.
+- `case_03`: the `max_confirmed_outcomes` objective, plus a guardrail-tolerance question.
+
+All the numbers below were recomputed from the raw rows.
+
+### `case_01`: Starbucks, $180, cost per outcome, uninstalls ≤ 10%, `as_of` 2026-06-05
+
+| Delivery | Ad | Scope | Spend | Orders | $/order | Uninstalls (reported) | Pass? |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| delivery_01 | ad_13 video | Boston `scope_110` (cap 70) | 72 | 12 | **6.00** | 3/25 = **12%** (06-03) | ✗ |
+| delivery_02 | ad_12 text | Boston | 72 | 8 | 9.00 | 1/25 = 4% (06-03) | ✓ |
+| delivery_03 | ad_13 video | Seattle `scope_29` (cap 110) | 90 | 15 | **6.00** | 1/30 = 3.33% (06-04) | ✓ |
+| delivery_04 | ad_12 text | Seattle | 90 | 9 | 10.00 | NULL on 06-05 (settles 06-08) → **pending** | ? |
+
+1. **Boston:** the video is cheaper but fails the uninstall limit, so the guardrail removes it. Text is the only passing ad. `ad-limit_01` (effective and reported 06-05, the same day as `as_of`, so it counts) caps text at $55, below the $70 scope cap. Allocation: **ad_12 → scope_110: $55**.
+2. **Seattle:** the video passes and is the cheapest, so it fills the scope cap: **ad_13 → scope_29: $110**. The text result is pending, so text can't be funded. Even if it passed, its $10 per order is worse than $6, so the pending result can't change today's booking. That's the "explain why" in the question. (The report published after the cutoff shows 0/28 and must not be used.)
+3. Leftover: $180 − 165 = **$15 unallocated**. Boston's last $15 has no passing ad, and Seattle is at its cap. Money isn't moved across scopes beyond their caps.
+4. **Analyzed comparison `ab-test_01`:** the two arms differ only in video versus text; copy, CTA, offer, audience, placement and spend are held fixed. The finding reports both metrics for both arms and says which arm passes.
+5. **Proposed test and creative:** in `video_segment_metrics` for delivery_03, the 3.0–4.0 s segment has 36 CTA clicks on 690 playbacks, which is 5.2 per 100. The 0–3 s opening has 14 on 1,180, which is 1.2 per 100. The frame at about 4 s shows "Order ahead in the app" with a phone in hand. Proposal: open with that shot (`reference` "00:03–00:04", `source_id` video-segment_02). The decision rule uses the primary metric plus the guardrail. The request gives no test prices, so there are no cost or feasibility fields.
+
+### `case_12`: Barnes & Noble, $125, net value at $26 per retained order, returns ≤ 13%, `as_of` 2026-12-16
+
+Net value = outcomes × `outcome_value_usd` − observed spend. Every expected value matches. For example, ad_51 in the Northeast: 19 × 26 − 58 = 436.
+
+| Scope (cap) | Ad | Spend | Outcomes | Net value | Net per $ | Returns | Pass? |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Northeast `scope_46` (89) | ad_51 | 58 | 19 | **436** | 7.52 | 4/23 = 17.39% | ✗ |
+| | ad_53 | 73 | 16 | 343 | **4.70** | 1/17 = 5.88% | ✓ |
+| | ad_52 | 80 | 12 | 232 | 2.90 | pending (settles 12-17) | ? |
+| | ad_50 | 58 | 8 | 150 | 2.59 | 1/9 = 11.11% | ✓ |
+| Midwest `scope_101` (75) | ad_51 | 76 | 18 | **392** | 5.16 | 4/22 = 18.18% | ✗ |
+| | ad_53 | 61 | 15 | 329 | **5.39** | 1/16 = 6.25% | ✓ |
+| | ad_52 | 72 | 13 | 266 | 3.69 | pending | ? |
+| | ad_50 | 76 | 8 | 132 | 1.74 | 1/9 = 11.11% | ✓ |
+
+1. The highest net value in both regions (ad_51) fails the return limit. Pending ads are skipped. The winner in each region is ad_53.
+2. Fill order follows **net value per dollar of observed spend**, which the question asks for: Midwest at 5.39 comes before Northeast at 4.70. Midwest gets its full cap of **$75**, and the Northeast gets the remaining **$50** (its cap of 89 isn't reached). Nothing is left unallocated.
+3. The ineligible 18–24 scopes (`scope_41`, `scope_102`) have strong numbers, such as ad_51 with 25 outcomes in `scope_41`. They're left out completely, even from `decision_metrics_json`.
+4. Unanswered: the 1/9 return rates (ad_50) are treated as `confirmed` with no minimum-sample caveat.
+
+### `case_13`: Ramp, $200, cost per attended demo, no-shows ≤ 15%, `as_of` 2026-01-19, deadline 01-22
+
+| Scope (cap) | Ad | $/demo | No-shows at cutoff | Status |
+| --- | --- | --- | --- | --- |
+| Northeast `scope_105` (69) | ad_57 | 4.69 | 5/20 = 25% | ✗ |
+| | ad_55 | 5.92 | 4/14 = 28.57% | ✗ |
+| | ad_56 | 8.12 | NULL, settles 01-20 | pending |
+| | ad_54 | 8.57 | 2/8 = 25% | ✗ |
+| West Coast `scope_25` (85) | ad_54, ad_55, ad_56, ad_57 | 5.64–8.00 | all NULL, settle **01-23** | pending |
+
+1. No eligible ad has a confirmed passing guardrail, so **nothing is funded and all $200 stays unallocated**.
+2. The West Coast is blocked because its reports settle on 01-23, after the 01-22 decision deadline. The Northeast is blocked because every settled ad fails the limit.
+3. The candidate to revisit is ad_56 in the Northeast, because its report settles on 01-20, before the deadline. With a denominator of 9, it would clear the limit only with **at most 1 no-show** (1/9 = 11.1%; 2/9 = 22.2%). The expected rationale says only "if it meets the 15% cap". (The report published after the cutoff shows 3/9 = 33% and must not be used.)
+4. The ineligible Instagram Reels scopes (`scope_60`, `scope_112`) contain passing, cheap ads (for example ad_56 in `scope_112`: 1/24 no-shows, $2.83 per demo). They're a trap and are correctly ignored.
+
+### `case_03`: Target, $185, max confirmed outcomes, late fulfillment ≤ 6%, `as_of` 2026-12-11
+
+Every delivery spent exactly $64. The primary metric is the raw outcome count (`unit: "count"`, `name: "max_confirmed_outcomes"`), not a rate.
+
+| Scope (cap) | Ad | Net units | Late at cutoff | Pass? |
+| --- | --- | --- | --- | --- |
+| Chicago `scope_76` (73) | ad_08 | **19** | 4/23 = 17.39% | ✗ |
+| | ad_06 | 15 | 1/24 = **4.17%** | ✓ |
+| | ad_11 | 13 | NULL, settles 12-12 | pending |
+| | ad_09 | 9 | 1/10 = 10% | ✗ |
+| | ad_07 | 5 | 1/6 = 16.67% | ✗ |
+| Twin Cities `scope_115` (**0**) | ad_08 | 17 | 4/21 = 19.05% | ✗ |
+| | ad_06 | 14 | 1/15 = 6.67% | ✗ (by 0.67 points) |
+| | ad_11 | 11 | pending | pending |
+| | ad_09, ad_07 | 8, 6 | 11.11%, 14.29% | ✗ |
+
+1. "The Chicago creative with the most eligible fulfilled units" is ad_08, with 19 units. Its reviewed cohort is 23, so the largest number of late orders it could tolerate is **floor(0.06 × 23) = 1** (1/23 = 4.35%, while 2/23 = 8.70%). It logged 4, so it fails.
+2. The passing ad with the most units is ad_06, with 15. It fills the Chicago cap: **ad_06 → scope_76: $73**.
+3. The "Twin Cities balance" can't be spent. The scope is eligible, but its `max_spend_usd` is **$0** (the expected rationale says the buy has ended), and no Twin Cities ad passes anyway. Result: $185 − 73 = **$112 unallocated**.
+4. ad_11 is pending in both scopes. Its reports published after the cutoff (12-12) show 0/12 and 0/14, and must not be used.
+5. The ineligible Instagram Reels scopes have the largest counts (ad_11 has 27 units in `scope_111` and 29 in `scope_50`). They're ignored.
+6. Unanswered:
+   - Because every delivery spent $64, this case **can't distinguish** "most outcomes" from "lowest cost per outcome" or "outcomes per dollar". All three give the same ranking.
+   - The expected answer never states the tolerance figure the question asks for (≤ 1 late order of 23). The rationale only says ad_08 "failed the 6% limit".
+
+### Check across all 37 sample answers
+
+To test whether these rules generalize, every funded row in `sample_output.csv` (59 allocations) was checked against the raw tables:
+
+- 59 of 59 are in an `eligible = 1` scope.
+- 59 of 59 have a `confirmed` primary metric and a `confirmed` secondary metric with `meets_limit: true`.
+- No ineligible scope appears anywhere in `decision_metrics_json`.
+- 50 of 59 allocations equal exactly min(scope cap, latest applicable ad limit). The other 9 are below their bound because the budget ran out.
+
+## 9. Inferred decision rules
+
+These are inferred from the traces and the 37-case check above, not stated in the contract. "Applicable" always means `reported_on <= as_of` (and `effective_on <= as_of` for limits).
+
+1. **Goal metric** (computed per ad × scope from that delivery's own rows; pool deliveries only when the evidence supports it):
+   - `cost_per_outcome` = delivery `spend_usd` ÷ the latest applicable `outcome` count for `success_event`. Lower is better.
+   - `net_value` = outcomes × `outcome_value_usd` − spend (minus `incentive_cost_usd` × outcomes when given; untested). Rank and fill by net value per dollar of spend when the question asks for it.
+   - `max_confirmed_outcomes` = the latest applicable confirmed outcome count, reported as an integer with `unit: "count"`. Higher is better (`case_03`). Whether to rank by raw count or by count per dollar when spend differs is untested.
+   - Values are rounded to 2 decimals with Python `round()` (8.125 → 8.12), and rates are given in percent.
+2. **Guardrail limit:** secondary = numerator ÷ denominator × 100 from the latest applicable report, compared with `secondary_operator` and `secondary_limit_pct`. A failed guardrail removes the ad from that scope **even when it wins the goal metric** (`case_01` Boston video, `case_12` ad_51). The guardrail is checked per scope, so the same ad can pass in one scope and fail in another.
+3. **Minimum evidence before funding:** fund only an eligible scope, with a `confirmed` primary metric and a `confirmed` passing secondary metric. **Pending or unavailable means not fundable.** No minimum sample size is applied: denominators as small as 8–9 count as confirmed.
+4. **Choosing and sizing:**
+   - In each eligible scope, pick the best passing ad on the goal metric.
+   - Fund it up to min(remaining budget, scope `max_spend_usd`, latest applicable `ad_limits.max_spend_usd`), in whole dollars.
+   - When the budget can't cover every scope, fill in order of goal-metric efficiency.
+   - One funded ad per scope in the traced cases.
+5. **When to leave budget unallocated:**
+   - No passing ad in a scope.
+   - Caps add up to less than the budget.
+   - The relevant evidence settles after the decision deadline.
+   - Budget is never moved into ineligible scopes, peer ads, or past a cap. `unallocated = budget − sum of allocations` exactly.
+6. **When to propose a test:** when the question asks for one, or when a creative change has segment-level or comparison support but no settled outcome proof. The test names its arms, what varies, what's held fixed, and a decision rule on the primary metric **and** the guardrail. Add `estimated_cost_usd`, `available_for_test_usd` (budget − rollout) and `fits_budget` only when prices are given, and `fits_deadline` only when a result date is given. A proposed test never reduces `unallocated_budget_usd`.
+7. **Analyzed comparison:** credit the varied element only when `held_fixed` covers everything else and the assignment text doesn't describe contamination. Report both arms on both metrics.
+8. **Pending evidence that can't change the decision** should be called out explicitly. Examples: the pending option already loses on the goal metric (`case_01` Seattle text), or it settles after the deadline (`case_13` West Coast).
+
+## 10. Unexplained or ambiguous in the worked answers
+
+- **`remaining_capacity = 12` on `ad-limit_01` (`case_01`)** is ignored. Whether it counts units, orders or slots isn't documented, and nothing in the answer uses it.
+- **`decision_metrics_json` coverage and fields:** all three traced answers list every eligible ad × scope, including unfunded and pending ones, in no obvious order. `case_01` lacks the `spend_usd` and `qualifying_outcomes` fields that the other 35 answers carry. It isn't clear whether the grader requires them.
+- **No minimum sample:** rates from 1/9 and 2/8 are treated as `confirmed` with no confidence warning. It isn't clear whether the scorer rewards or penalizes a caveat.
+- **Fill order across scopes:** in `case_12` the order comes from the question ("per dollar"). Whether to fill by cost per outcome, by total value, or by the question's wording when it says nothing is untested.
+- **Pooling:** every traced case uses one delivery per ad × scope. The rule for pooling several deliveries (14 A/B arms have 2) isn't shown here.
+- **Guardrail-tolerance figures:** in both `case_13` (≤ 1 no-show of 9) and `case_03` (≤ 1 late order of 23, from floor(limit × denominator)), the question asks for a threshold, but the expected answer never states the number. It isn't clear whether the scorer expects it; stating it seems safer.
+- **`max_confirmed_outcomes` ranking:** `case_03` has equal spend on every delivery, so it can't show whether ranking uses raw counts or counts per dollar.
+- **Eligible scope with a $0 cap** (`scope_115` in `case_03`): it's treated as closed, and its ads still appear in `decision_metrics_json`.
+- **Evidence ID style:** `evidence_refs_json` cites non-report IDs such as `case_13`, `scope_105` and `delivery_203` as `source_id`s. That seems acceptable, but the contract only mentions "reports, comparisons, or creatives".
