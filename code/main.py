@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from campaign_agent.agent.llm import FatalLLMError, make_session_factory  # noqa: E402
+from campaign_agent.agent.llm import FatalLLMError, make_session_factory, make_vision_client  # noqa: E402
 from campaign_agent.agent.loop import CaseResult, run_case  # noqa: E402
 from campaign_agent.cache.disk_cache import DiskCache  # noqa: E402
 from campaign_agent.config import load_settings  # noqa: E402
@@ -38,6 +38,7 @@ def parse_args(argv=None):
     p.add_argument("--workers", type=int, help="parallel cases (default: MAX_WORKERS)")
     p.add_argument("--resume", action="store_true", help="reuse cases whose trace already has a final plan")
     p.add_argument("--no-cache", action="store_true", help="do not read or write the response cache")
+    p.add_argument("--no-vision", action="store_true", help="disable inspect_creative (for text-only models)")
     return p.parse_args(argv)
 
 
@@ -76,6 +77,7 @@ def main(argv=None) -> int:
     cache = None if args.no_cache else DiskCache(settings.cache_dir, "llm")
     try:
         factory = make_session_factory(settings, cache)
+        vision = None if args.no_vision else make_vision_client(settings, cache)
     except FatalLLMError as exc:
         print(f"LLM setup failed: {exc}", file=sys.stderr)
         return 3
@@ -87,7 +89,7 @@ def main(argv=None) -> int:
             if done:
                 return done
         trace.start_fresh()
-        return run_case(request, store, settings, factory, trace)
+        return run_case(request, store, settings, factory, trace, vision)
 
     started = time.time()
     results: dict[str, CaseResult] = {}

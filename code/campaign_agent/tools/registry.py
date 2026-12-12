@@ -11,13 +11,14 @@ from ..agent.llm import ToolCall, ToolSpec
 from ..data.cutoff import CutoffView
 from ..data.ids import SourceRegistry
 from ..tracing.trace import CaseTrace
-from . import brief, compare, envelope, performance, plan, proposal
+from . import brief, compare, creative, envelope, performance, plan, proposal
 
 READ_TOOLS: dict[str, tuple[ToolSpec, Callable[[Any, dict], Any]]] = {
     brief.SPEC.name: (brief.SPEC, brief.run),
     performance.SPEC.name: (performance.SPEC, performance.run),
     compare.SPEC.name: (compare.SPEC, compare.run),
     proposal.SPEC.name: (proposal.SPEC, proposal.run),
+    creative.SPEC.name: (creative.SPEC, creative.run),
 }
 SUBMIT = plan.SPEC.name
 
@@ -29,6 +30,7 @@ class ToolContext:
     trace: CaseTrace
     # Verified propose_test results: a test cost in the submitted plan must match one of these.
     test_estimates: list[dict[str, Any]] = field(default_factory=list)
+    vision: Any = None  # VisionClient for inspect_creative; None disables it
 
 
 @dataclass
@@ -38,9 +40,10 @@ class ToolOutcome:
     flags: list[dict[str, Any]]
 
 
-def specs() -> list[ToolSpec]:
+def specs(include_vision: bool = True) -> list[ToolSpec]:
     """Deterministic order keeps the prompt-cache prefix stable."""
-    return [spec for spec, _ in READ_TOOLS.values()] + [plan.SPEC]
+    tools = [spec for name, (spec, _) in READ_TOOLS.items() if include_vision or name != creative.SPEC.name]
+    return tools + [plan.SPEC]
 
 
 def run_read_tool(ctx: ToolContext, call: ToolCall) -> ToolOutcome:

@@ -335,3 +335,137 @@ def make_session_factory(settings, cache: DiskCache | None) -> SessionFactory:
 
         return factory
     raise FatalLLMError(f"unknown LLM_PROVIDER {provider!r} (use anthropic or openai_compatible)")
+
+
+# ---------------------------------------------------------------------------------------------
+# Vision: one-shot description of labelled frames (used by inspect_creative)
+# ---------------------------------------------------------------------------------------------
+
+
+@dataclass
+class VisionResult:
+    text: str
+    usage: dict[str, int]
+    model: str
+    provider: str
+    cache_hit: bool
+
+
+class VisionClient:
+    provider = "base"
+
+    def __init__(self, model: str, cache: DiskCache | None, effort: str) -> None:
+        self.model = model
+        self.cache = cache
+        self.effort = effort
+
+    def _call(self, system: str, frames: list[tuple[str, bytes]], prompt: str) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def describe(self, system: str, frames: list[tuple[str, bytes]], prompt: str) -> VisionResult:
+        """frames: (label, jpeg bytes). Cached by model, prompts and frame content hashes."""
+        import hashlib
+
+        key = cache_key({
+            "provider": self.provider, "model": self.model, "effort": self.effort, "system": system, "prompt": prompt,
+            "frames": [(label, hashlib.sha256(data).hexdigest()) for label, data in frames],
+        })
+        raw = self.cache.get(key) if self.cache else None
+        hit = raw is not None
+        if raw is None:
+            raw = self._call(system, frames, prompt)
+            if self.cache:
+                self.cache.put(key, raw)
+        return VisionResult(raw["text"], raw["usage"], raw.get("model", self.model), self.provider, hit)
+
+
+class AnthropicVision(VisionClient):
+    provider = "anthropic"
+
+    def __init__(self, client, model, cache, effort) -> None:
+        super().__init__(model, cache, effort)
+        self.client = client
+
+    def _call(self, system, frames, prompt):
+        import base64
+
+        import anthropic
+
+        content: list[dict[str, Any]] = []
+        for label, data in frames:
+            content.append({"type": "text", "text": f"Frame {label}:"})
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": base64.standard_b64encode(data).decode("ascii")}})
+        content.append({"type": "text", "text": prompt})
+        kwargs: dict[str, Any] = {
+            "model": self.model, "max_tokens": 8000, "system": system,
+            "messages": [{"role": "user", "content": content}],
+            "thinking": {"type": "adaptive"}, "output_config": {"effort": self.effort},
+        }
+        try:
+            if self.model in FALLBACK_MODELS:
+                response = self.client.beta.messages.create(betas=[FALLBACK_BETA], fallbacks="default", **kwargs)
+            else:
+                response = self.client.messages.create(**kwargs)
+        except (anthropic.AuthenticationError, anthropic.PermissionDeniedError, anthropic.NotFoundError, anthropic.BadRequestError) as exc:
+            raise FatalLLMError(f"vision call failed: {type(exc).__name__}: {getattr(exc, 'message', exc)}") from exc
+        if response.stop_reason == "refusal":
+            raise RefusalError("vision model declined")
+        u = response.usage
+        return {
+            "text": "".join(b.text for b in response.content if b.type == "text"),
+            "model": response.model,
+            "usage": {
+                "input_tokens": int(u.input_tokens or 0), "output_tokens": int(u.output_tokens or 0),
+                "cache_read_input_tokens": int(getattr(u, "cache_read_input_tokens", 0) or 0),
+                "cache_creation_input_tokens": int(getattr(u, "cache_creation_input_tokens", 0) or 0),
+            },
+        }
+
+
+class OpenAICompatibleVision(VisionClient):
+    provider = "openai_compatible"
+
+    def __init__(self, client, model, cache, effort) -> None:
+        super().__init__(model, cache, effort)
+        self.client = client
+
+    def _call(self, system, frames, prompt):
+        import base64
+
+        import openai
+
+        parts: list[dict[str, Any]] = []
+        for label, data in frames:
+            parts.append({"type": "text", "text": f"Frame {label}:"})
+            parts.append({"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.standard_b64encode(data).decode("ascii")}})
+        parts.append({"type": "text", "text": prompt})
+        try:
+            response = self.client.chat.completions.create(
+                model=self.model, messages=[{"role": "system", "content": system}, {"role": "user", "content": parts}]
+            )
+        except (openai.AuthenticationError, openai.PermissionDeniedError, openai.NotFoundError) as exc:
+            raise FatalLLMError(f"vision call failed: {type(exc).__name__}: {exc}") from exc
+        u = response.usage
+        return {
+            "text": response.choices[0].message.content or "",
+            "model": response.model,
+            "usage": {"input_tokens": int(getattr(u, "prompt_tokens", 0) or 0), "output_tokens": int(getattr(u, "completion_tokens", 0) or 0),
+                      "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+        }
+
+
+def make_vision_client(settings, cache: DiskCache | None) -> VisionClient:
+    model = settings.vision_model or settings.llm_model
+    if settings.llm_provider == "anthropic":
+        import anthropic
+
+        return AnthropicVision(anthropic.Anthropic(max_retries=4, timeout=600.0), model, cache, settings.vision_effort)
+    if settings.llm_provider == "openai_compatible":
+        import openai
+
+        base_url = settings.llm_base_url
+        api_key = os.environ.get("OPENAI_API_KEY") or ("local" if base_url and ("localhost" in base_url or "127.0.0.1" in base_url) else None)
+        if not api_key:
+            raise FatalLLMError("OPENAI_API_KEY is not set for the openai_compatible provider")
+        return OpenAICompatibleVision(openai.OpenAI(base_url=base_url, api_key=api_key, max_retries=4, timeout=600.0), model, cache, settings.vision_effort)
+    raise FatalLLMError(f"unknown LLM_PROVIDER {settings.llm_provider!r}")

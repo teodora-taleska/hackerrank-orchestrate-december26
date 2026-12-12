@@ -54,8 +54,11 @@ They check that the metric engine reproduces all 270 metric entries in `dataset/
 | `campaign_agent/output/` | CSV writer (exact header, UTF-8, LF, compact JSON) |
 | `campaign_agent/tracing/`, `cache/` | Per-case JSONL traces, usage report, and response cache |
 | `campaign_agent/agent/` | Model adapters (`llm.py`) and the agent loop (`loop.py`) |
-| `campaign_agent/tools/` | `get_client_brief`, `query_performance`, `compare_variants` (arm metrics, lift, Fisher tests, Wilson intervals, design checks), `propose_test` (cost, budget fit, per-arm affordability and schedule from verified quotes), `submit_plan`, and the data envelope with the injection scanner |
-| `campaign_agent/prompts/` | Versioned system prompt |
+| `campaign_agent/tools/` | `get_client_brief`, `query_performance`, `compare_variants` (arm metrics, lift, Fisher tests, Wilson intervals, design checks), `propose_test` (cost, budget fit, per-arm affordability and schedule from verified quotes), `inspect_creative` (labelled image and video frames sent to a vision model, cached by file hash), `submit_plan`, and the data envelope with the injection scanner |
+| `campaign_agent/media/` | Frame extraction with OpenCV: images, crops, and video frames at a regular interval and at every engagement segment boundary |
+| `campaign_agent/prompts/` | Versioned agent and vision prompts |
 | `campaign_agent/guard/fallback.py` | Conservative code-computed plan, used only when the agent fails |
 
-Still to build: `inspect_creative`, the evaluator, the adversarial suite and the full run (ARCHITECTURE.md §10, steps 7–11).
+Still to build: the evaluator, the adversarial suite and the full run (ARCHITECTURE.md §10, steps 8–11).
+
+Videos are inspected as frames only; audio isn't analyzed, and the agent says so when it matters. `--no-vision` turns creative inspection off for text-only models.

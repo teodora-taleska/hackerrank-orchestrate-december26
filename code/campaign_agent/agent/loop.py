@@ -98,12 +98,12 @@ def _rejection_message(findings: list[dict[str, str]]) -> str:
     )
 
 
-def run_case(request: CaseRequest, store: Store, settings, session_factory: SessionFactory, trace: CaseTrace) -> CaseResult:
+def run_case(request: CaseRequest, store: Store, settings, session_factory: SessionFactory, trace: CaseTrace, vision=None) -> CaseResult:
     view = CutoffView(store, request)
     sources = SourceRegistry(view)
-    ctx = registry.ToolContext(view, sources, trace)
+    ctx = registry.ToolContext(view, sources, trace, vision=vision)
     system = load_system_prompt(settings.prompt_version)
-    session = session_factory(system, registry.specs(), settings.agent_effort)
+    session = session_factory(system, registry.specs(include_vision=vision is not None), settings.agent_effort)
     trace.event(
         "run_start",
         provider=session.provider,

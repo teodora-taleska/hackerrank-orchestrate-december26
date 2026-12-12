@@ -25,6 +25,8 @@ class Settings:
     llm_provider: str = field(default_factory=lambda: _env("LLM_PROVIDER", "anthropic"))
     llm_model: str = field(default_factory=lambda: _env("LLM_MODEL", "claude-opus-5-5"))
     llm_base_url: str | None = field(default_factory=lambda: _env("LLM_BASE_URL"))
+    # Vision model for inspect_creative; defaults to the agent model (one model, one cache namespace).
+    vision_model: str | None = field(default_factory=lambda: _env("LLM_VISION_MODEL"))
     agent_effort: str = field(default_factory=lambda: _env("AGENT_EFFORT", "high"))
     vision_effort: str = field(default_factory=lambda: _env("VISION_EFFORT", "medium"))
     max_workers: int = field(default_factory=lambda: int(_env("MAX_WORKERS", "4")))
