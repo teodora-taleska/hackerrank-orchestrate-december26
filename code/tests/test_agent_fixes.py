@@ -111,7 +111,7 @@ def test_rejection_lists_the_fundable_alternative(tmp_path, store, sample_reques
     res = loop.run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
     assert res.status == "accepted"
     rejection = next(m["content"] for m in client.seen_payloads[1]["messages"] if m["role"] == "tool")
-    assert "Fundable cells" in rejection and "ad_12 in scope_110" in rejection
+    assert "Fundable cells" in rejection and "- scope_110:" in rejection and "    ad_12:" in rejection
 
 
 def test_unspent_fundable_room_is_sent_back_once(tmp_path, store, sample_requests, sample_answers):
@@ -123,7 +123,7 @@ def test_unspent_fundable_room_is_sent_back_once(tmp_path, store, sample_request
     res = loop.run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
     assert res.status == "accepted" and res.turns == 2 and res.repairs == 0  # resubmitting the same plan is accepted
     hint = next(m["content"] for m in client.seen_payloads[1]["messages"] if m["role"] == "tool")
-    assert "Not accepted yet" in hint and "ad_12 in scope_110" in hint
+    assert "Not accepted yet" in hint and "- scope_110:" in hint and "    ad_12:" in hint
     assert _events(trace, "validation_hint")[0]["kind"] == "unspent_fundable_room"
 
 
@@ -131,3 +131,49 @@ def test_unspent_fundable_room_is_sent_back_once(tmp_path, store, sample_request
 def test_worked_answers_leave_no_fundable_room(store, sample_requests, sample_answers, case_id):
     # The nudge must never fire on a correct plan (checked on all 37 samples while designing it).
     assert advice.unspent_room(CutoffView(store, sample_requests[case_id]), sample_answers[case_id]) == []
+
+
+def test_hint_counts_the_shared_scope_cap_once(store, sample_requests):
+    # Run 2, eval_guardrail_breaker: two ads with "$77 of room" each in a $77 scope were both funded.
+    view = CutoffView(store, sample_requests["case_02"])
+    cells = advice.fundable_cells(view, {"allocations_json": []})
+    by_scope = {}
+    for c in cells:
+        by_scope.setdefault(c["scope_id"], []).append(c)
+    shared = next(g for g in by_scope.values() if len(g) > 1)
+    assert all(c["scope_room_usd"] == shared[0]["scope_room_usd"] for c in shared)
+    text = advice.describe(cells)
+    assert "shared scope cap" in text and "for all its ads together" in text
+
+
+def test_rejection_room_ignores_the_rejected_allocations(store, sample_requests):
+    # Run 2: room computed on the rejected plan ($154 in a $77 scope) showed $0 and the scope was dropped.
+    view = CutoffView(store, sample_requests["case_02"])
+    first = next(c for c in advice.fundable_cells(view, {"allocations_json": []}) if c["scope_room_usd"] > 0)
+    s = first["scope_id"]
+    bad = {"allocations_json": [{"ad_variant_id": first["ad_id"], "scope": {"scope_id": s}, "allocation_usd": first["scope_cap_usd"] * 2}]}
+    errors = [{"code": "scope_cap_exceeded", "path": "", "message": f"{s}: too much"}]
+    room = {(c["ad_id"], c["scope_id"]): c["room_usd"] for c in advice.fundable_cells(view, advice.without_rejected(bad, errors))}
+    assert room[(first["ad_id"], s)] == first["room_usd"] > 0
+
+
+def test_invented_citations_get_the_real_ids_back(tmp_path, store, sample_requests, sample_answers):
+    # Run 2: plans citing only "cells" / "cell_ad_27_scope_02" were rejected with no hint of the real IDs.
+    bad = _case01_plan(sample_answers)
+    bad["evidence_refs"] = [{"source_id": "cells", "detail": "metrics"}, {"source_id": "cell_ad_12_scope_110", "detail": "x"}]
+    client = ScriptedClient([[("submit_plan", bad)], [("submit_plan", _case01_plan(sample_answers))]])
+    trace = _trace(tmp_path, "case_01")
+    res = loop.run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
+    assert res.status == "accepted"
+    rejection = next(m["content"] for m in client.seen_payloads[1]["messages"] if m["role"] == "tool")
+    assert "Cite these record IDs" in rejection and "- ad_12 in scope_110:" in rejection and "delivery_" in rejection
+
+
+def test_unspent_hint_fires_again_when_the_plan_changes(tmp_path, store, sample_requests, sample_answers):
+    full = _case01_plan(sample_answers)
+    short1 = copy.deepcopy(full); short1["allocations"] = [a for a in full["allocations"] if a["scope_id"] != "scope_110"]
+    short2 = copy.deepcopy(full); short2["allocations"] = [{**a, "allocation_usd": a["allocation_usd"] - 10} for a in short1["allocations"]]
+    client = ScriptedClient([[("submit_plan", short1)], [("submit_plan", short2)], [("submit_plan", full)]])
+    trace = _trace(tmp_path, "case_01")
+    res = loop.run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
+    assert res.status == "accepted" and res.turns == 3 and len(_events(trace, "validation_hint")) == 2

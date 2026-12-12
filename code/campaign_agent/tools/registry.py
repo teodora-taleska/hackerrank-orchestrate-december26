@@ -102,7 +102,8 @@ def _run(ctx: ToolContext, call: ToolCall) -> ToolOutcome:
         content, flags = envelope.wrap(call.name, data)
         if len(content) > ctx.result_limit:
             msg = (f"result too large for this model's context ({len(content):,} characters, limit {ctx.result_limit:,}). "
-                   "Ask for fewer sections at a time (the default sections are compact) or filter with scope_ids and ad_ids.")
+                   "Call query_performance with no arguments first: the default sections cover every cell, scope, limit and ad "
+                   "of the case. Then ask for one or two raw sections at a time. Do not narrow to the ads the question names.")
             ctx.trace.event("tool_call", tool=call.name, input=call.input, error="result too large", output_chars=len(content))
             return ToolOutcome(envelope.error(call.name, msg), True, [])
         ctx.trace.event(

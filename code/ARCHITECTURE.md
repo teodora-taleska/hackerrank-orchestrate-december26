@@ -178,6 +178,8 @@ The first run (local qwen3 4B, 24k context) found these agent failure modes, eac
 | After a guardrail rejection the repair dropped the scope instead of moving to the fundable ad there. | The rejection lists the fundable cells, best first, with their room. |
 | Empty or short plans were accepted while fundable cells had room. | Once per case, such a plan goes back with the room listed; the same plan resubmitted is accepted. No worked answer triggers it. |
 | Budget held back "for a test"; no test proposed without quoted prices. | Prompt v2 (`prompts/agent_system_v2.md`). |
+| Run 2: plans citing only section or cell names (`cells`, `cell_ad_27_scope_02`). | Unknown IDs are dropped when valid ones remain; when none remain the rejection lists the real IDs per cell; prompt v3 says to cite each cell's `source_ids`. |
+| Run 2: the hint showed per-ad room in a shared scope cap, and room computed on the rejected plan. | Hints are grouped by scope with the shared cap counted once; rejection room ignores the rejected allocations; the unspent hint fires again (up to twice) when the plan changes. |
 
 ## 10. Build order
 

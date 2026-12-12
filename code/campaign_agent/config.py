@@ -36,7 +36,7 @@ class Settings:
     max_case_tokens: int = field(default_factory=lambda: int(_env("MAX_CASE_TOKENS", "600000")))
     max_case_seconds: int = field(default_factory=lambda: int(_env("MAX_CASE_SECONDS", "1200")))
     max_tool_calls_per_turn: int = field(default_factory=lambda: int(_env("MAX_TOOL_CALLS_PER_TURN", "8")))
-    prompt_version: str = field(default_factory=lambda: _env("PROMPT_VERSION", "v2"))
+    prompt_version: str = field(default_factory=lambda: _env("PROMPT_VERSION", "v3"))
     # The model's context window in tokens. 0 = unknown/large (hosted Claude has 1M). Set it for small
     # local models: the loop then stops a case before the prompt overflows, because some servers
     # (Ollama) silently drop the oldest messages, system prompt included, instead of failing.

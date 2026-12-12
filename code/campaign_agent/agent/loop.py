@@ -24,6 +24,7 @@ from .llm import FatalLLMError, RefusalError, SessionFactory
 
 PROMPT_DIR = Path(__file__).resolve().parent.parent / "prompts"
 MAX_NUDGES = 2
+MAX_UNSPENT_HINTS = 2
 CONTEXT_WARN = 0.70  # share of the context window: tell the model to submit now
 CONTEXT_STOP = 0.90  # stop before the server overflows
 SHRINK_RATIO = 0.70  # the prompt shrank this much although messages only grow: the server dropped history
@@ -103,10 +104,19 @@ def _rejection_message(findings: list[dict[str, str]], view=None, plan=None) -> 
     )
     if view is not None and plan is not None:
         # First eval run: after a guardrail rejection the model dropped the scope or reshuffled
-        # amounts instead of moving to the fundable ad there. Show it what is fundable.
-        msg += ("\n\nWhen you remove or cut an allocation, consider moving the money to a fundable cell instead of "
-                "leaving it unallocated.\n" + advice.describe(advice.fundable_cells(view, plan)))
+        # amounts instead of moving to the fundable ad there. Show it what is fundable, with the
+        # room computed as if the rejected allocations were not there.
+        if any(f["code"] not in EVIDENCE_ERRORS for f in findings):
+            msg += ("\n\nWhen you remove or cut an allocation, consider moving the money to a fundable cell instead of "
+                    "leaving it unallocated. Room below assumes the rejected allocations are taken out.\n"
+                    + advice.describe(advice.fundable_cells(view, advice.without_rejected(plan, findings))))
+        if any(f["code"] in EVIDENCE_ERRORS for f in findings):
+            # Run 2: 30 of 78 submissions cited only section or cell names ("cells", "cell_ad_27_scope_02").
+            msg += "\n\n" + advice.citable_ids(view, plan)
     return msg
+
+
+EVIDENCE_ERRORS = {"no_valid_evidence", "bad_source", "no_evidence"}
 
 
 def _prompt_tokens(usage: dict[str, int]) -> int:
@@ -176,7 +186,8 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
     used_tokens = 0
     window = settings.context_window_tokens
     last_prompt = 0
-    warned_context = nudged_unspent = False
+    warned_context = False
+    nudged_allocations: list[str] = []  # allocation sets already sent back as leaving room unspent
     case_started = time.time()
 
     def finish_fallback(reason: str) -> CaseResult:
@@ -284,11 +295,15 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
             findings += _test_cost_findings(plan, ctx)
             ok = not any(f["severity"] == "error" for f in findings)
             trace.event("validation", ok=ok, findings=findings, auto_fixes=auto_fixes, submitted=call.input)
-            unspent = advice.unspent_room(view, plan) if ok and not nudged_unspent else []
+            alloc_key = json.dumps(sorted((a["ad_variant_id"], a["scope"]["scope_id"], a["allocation_usd"]) for a in plan["allocations_json"]))
+            unspent = (advice.unspent_room(view, plan)
+                       if ok and alloc_key not in nudged_allocations and len(nudged_allocations) < MAX_UNSPENT_HINTS else [])
             if unspent:
-                # Once per case: an accepted plan that leaves fundable room unspent goes back with the
-                # room listed. First eval run: empty plans and $80 of a $120 cap were accepted.
-                nudged_unspent = True
+                # An accepted plan that leaves fundable room unspent goes back with the room listed,
+                # again if the allocations changed (run 2: after one hint the model resubmitted a new
+                # short plan, which was accepted). The same allocations resubmitted are accepted.
+                # First eval run: empty plans and $80 of a $120 cap were accepted.
+                nudged_allocations.append(alloc_key)
                 trace.event("validation_hint", kind="unspent_fundable_room", cells=unspent, unallocated=plan["unallocated_budget_usd"])
                 results.append((call.id, (
                     f"Not accepted yet: ${plan['unallocated_budget_usd']:g} is unallocated while fundable cells still have room.\n"

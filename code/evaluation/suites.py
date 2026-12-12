@@ -25,6 +25,7 @@ class Suite:
     # (case_id or None for all, dataset dir, requests file inside it)
     sources: list[tuple[str | None, Path, str]] = field(default_factory=list)
     expectations: Path | None = None  # custom_cases.json for the custom suite
+    only: list[str] | None = None  # evaluate and run just these case IDs (a subset check)
     judge_all: bool = False  # judge rows without an agent trace (calibration on worked answers)
 
 
@@ -73,7 +74,8 @@ def run_agent(suite: Suite, extra_args: list[str], resume: bool = True) -> int:
             parts.append(out)
             continue
         cmd = [sys.executable, str(CODE_DIR / "main.py"), "--requests", requests, "--output", str(out),
-               "--trace-dir", str(suite.traces), *(["--resume"] if resume else []), *extra_args]
+               "--trace-dir", str(suite.traces), *(["--resume"] if resume else []),
+               *(["--cases", ",".join(suite.only)] if suite.only and case_id is None else []), *extra_args]
         env = dict(os.environ, CAMPAIGN_DATASET_DIR=str(dataset))
         print(f"[{suite.name}] {case_id or 'all cases'}: {' '.join(cmd[1:])}", flush=True)
         rc = subprocess.call(cmd, env=env, cwd=str(REPO_ROOT))

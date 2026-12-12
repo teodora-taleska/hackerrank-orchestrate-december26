@@ -48,7 +48,7 @@ def evaluate_suite(suite, use_judge: bool) -> dict:
     for case_id, dataset, req_file in suite.sources:
         store = stores.setdefault(dataset, Store(dataset))
         for r in store.load_requests(req_file):
-            if case_id is None or r.case_id == case_id:
+            if (case_id is None or r.case_id == case_id) and (case_id is not None or not suite.only or r.case_id in suite.only):
                 requests.append((r, store, dataset))
     if not suite.output.exists():
         raise SystemExit(f"[{suite.name}] no output at {suite.output}; run the agent first (--run)")
@@ -232,12 +232,15 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--no-judge", action="store_true")
     p.add_argument("--worst", type=int, default=5)
     p.add_argument("--report", default=str(EVAL_DIR / "report.md"))
+    p.add_argument("--cases", help="comma-separated case IDs: run and evaluate only these in the samples/oracle suites")
     args = p.parse_args(argv)
 
     evaluations = []
     # The oracle suite calibrates the judge, so it runs first when requested.
     for name in sorted(args.suites, key=lambda n: n != "oracle"):
         suite = SUITES[name]()
+        if args.cases:
+            suite.only = args.cases.split(",")
         if args.run and run_agent(suite, args.agent_args.split()) != 0:
             return 3
         ev = evaluate_suite(suite, use_judge=not args.no_judge)
