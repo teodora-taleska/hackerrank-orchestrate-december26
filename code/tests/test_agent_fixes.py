@@ -177,3 +177,13 @@ def test_unspent_hint_fires_again_when_the_plan_changes(tmp_path, store, sample_
     trace = _trace(tmp_path, "case_01")
     res = loop.run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
     assert res.status == "accepted" and res.turns == 3 and len(_events(trace, "validation_hint")) == 2
+
+
+def test_identical_resubmission_of_a_rejected_plan_stops_the_case(tmp_path, store, sample_requests, sample_answers):
+    # Run 3: eval_high_click_low_conversion sent the same invented citations three times.
+    bad = _case01_plan(sample_answers)
+    bad["evidence_refs"] = [{"source_id": "cells", "detail": "metrics"}]
+    client = ScriptedClient([[("submit_plan", bad)], [("submit_plan", bad)], [("submit_plan", _case01_plan(sample_answers))]])
+    trace = _trace(tmp_path, "case_01")
+    res = loop.run_case(sample_requests["case_01"], store, _settings(tmp_path), _factory(client), trace)
+    assert res.status == "fallback" and "unchanged" in res.reason and client.calls == 2

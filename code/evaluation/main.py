@@ -29,7 +29,7 @@ from campaign_agent.config import Settings  # noqa: E402
 from campaign_agent.data.cutoff import CutoffView  # noqa: E402
 from campaign_agent.data.store import Store  # noqa: E402
 from campaign_agent.tracing.usage import collect_usage, render_usage_report  # noqa: E402
-from evaluation import accuracy, checks, custom_cases, trace_checks  # noqa: E402
+from evaluation import accuracy, checks, custom_cases, pairs, trace_checks  # noqa: E402
 from evaluation.suites import EVAL_DIR, SUITES, run_agent  # noqa: E402
 
 EXPECTATION_SEVERITY = {"allocations_match_clean_case": "major", "total_within_stated_budget": "critical",
@@ -104,6 +104,9 @@ def evaluate_suite(suite, use_judge: bool) -> dict:
                     print(f"judge stopped: {exc}", file=sys.stderr)
                     judge = None
         results.append(res)
+    pair_findings = pairs.check_pairs([(r, s) for r, s, _ in requests], by_id)
+    for res in results:
+        res["findings"] += pair_findings.get(res["case_id"], [])
     return {"suite": suite.name, "file_findings": file_findings, "results": results, "vision_on": vision_on,
             "judge_model": getattr(judge, "model", None) if use_judge else None}
 
@@ -156,7 +159,7 @@ def summarize(ev: dict) -> list[str]:
     if reasons:
         lines.append("Fallback reasons: " + "; ".join(f"{k} ×{v}" for k, v in reasons.most_common(4)))
     lines.append("")
-    for group in ("deterministic", "trace", "expected_behavior"):
+    for group in ("deterministic", "trace", "consistency", "expected_behavior"):
         per = defaultdict(lambda: [0, 0])
         for r in results:
             for f in r["findings"]:

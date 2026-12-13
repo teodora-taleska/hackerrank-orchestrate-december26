@@ -132,3 +132,39 @@ def test_uncalibrated_judge_does_not_rank_failures():
     assert calibration_from(weak)["trusted"] is False
     strong = {"judge_model": "m", "results": [{"judge": {"verdict": "supported", "score": 1.0}}] * 3}
     assert calibration_from(strong)["trusted"] is True
+
+
+def test_pair_check_flags_one_plan_copied_to_both_cases(store):
+    # 171 scored pairs share the question text but not the data. Copying one case's plan onto its
+    # pair must be caught; plans decided from each case's records must pass.
+    from campaign_agent.guard.fallback import fallback_plan
+    from evaluation import pairs
+
+    requests = store.load_requests("marketing_requests.csv")
+    found = pairs.find_pairs(requests)
+    assert len(found) == 171
+
+    def by_description(view):
+        return {pairs._scope_key(view.scope(s)): s for s in view.scope_ids}
+
+    def usable(a, b):
+        va, vb = CutoffView(store, a), CutoffView(store, b)
+        da, db = by_description(va), by_description(vb)
+        fa, fb = fallback_plan(va, "r"), fallback_plan(vb, "r")
+        return (set(da) == set(db) and len(da) == len(va.scope_ids) and fa["allocations_json"]
+                and pairs.plan_signature(va, fa) != pairs.plan_signature(vb, fb))
+
+    a, b = next((a, b) for a, b in found if usable(a, b))
+    va, vb = CutoffView(store, a), CutoffView(store, b)
+    pa, pb = fallback_plan(va, "r"), fallback_plan(vb, "r")
+    items = [(a, store), (b, store)]
+    ok = pairs.check_pairs(items, {a.case_id: pa, b.case_id: pb})
+    assert all(f["ok"] for f in ok[a.case_id] + ok[b.case_id])
+    # a's plan copied onto b's matching scopes: what answering from the question text does.
+    to_b = {s: by_description(vb)[k] for k, s in by_description(va).items()}
+    copied = copy.deepcopy(pa)
+    copied["case_id"] = b.case_id
+    for x in copied["allocations_json"]:
+        x["scope"]["scope_id"] = to_b[x["scope"]["scope_id"]]
+    bad = pairs.check_pairs(items, {a.case_id: pa, b.case_id: copied})
+    assert [f["check"] for f in bad[b.case_id] if not f["ok"]] == ["pair_plan_follows_data"]

@@ -22,7 +22,9 @@ from campaign_agent.agent.llm import FatalLLMError, make_session_factory, make_v
 from campaign_agent.agent.loop import CaseResult, run_case  # noqa: E402
 from campaign_agent.cache.disk_cache import DiskCache  # noqa: E402
 from campaign_agent.config import load_settings  # noqa: E402
+from campaign_agent.data.cutoff import CutoffView  # noqa: E402
 from campaign_agent.data.store import Store  # noqa: E402
+from campaign_agent.guard.fallback import fallback_plan  # noqa: E402
 from campaign_agent.output.csv_writer import write_output  # noqa: E402
 from campaign_agent.tracing.trace import CaseTrace, read_trace  # noqa: E402
 from campaign_agent.tracing.usage import collect_usage, render_usage_report  # noqa: E402
@@ -39,6 +41,11 @@ def parse_args(argv=None):
     p.add_argument("--resume", action="store_true", help="reuse cases whose trace already has a final plan")
     p.add_argument("--no-cache", action="store_true", help="do not read or write the response cache")
     p.add_argument("--no-vision", action="store_true", help="disable inspect_creative (for text-only models)")
+    p.add_argument("--finalize", action="store_true",
+                   help="run no model: write the output from finished traces, with the code fallback (labelled) for unfinished cases")
+    p.add_argument("--checkpoint-every", type=int, default=25,
+                   help="rewrite the output every N finished cases, unfinished ones as labelled fallbacks (0 = only at the end)")
+    p.add_argument("--usage-report", help="also write the usage report (markdown) to this path")
     return p.parse_args(argv)
 
 
@@ -74,6 +81,22 @@ def main(argv=None) -> int:
         print("a partial run needs --output (output.csv is only written by the full scored run)", file=sys.stderr)
         return 2
 
+    def finalized_plans(done: dict[str, CaseResult]) -> list[dict]:
+        """Finished cases keep their plan; any other case gets the code fallback, labelled as such,
+        so a valid output exists even if the run is stopped before the deadline."""
+        plans = []
+        for r in requests:
+            res = done.get(r.case_id) or _resume(CaseTrace(settings.trace_dir, r.case_id))
+            plans.append(res.plan if res else fallback_plan(CutoffView(store, r), "case not run before the output was written"))
+        return plans
+
+    if args.finalize:
+        plans = finalized_plans({})
+        write_output(plans, output, expected_case_ids=[r.case_id for r in requests])
+        unfinished = sum(1 for r in requests if not CaseTrace(settings.trace_dir, r.case_id).has_final())
+        print(f"wrote {output} ({len(plans)} rows) from traces; {unfinished} unfinished case(s) as fallback plans")
+        return 0
+
     cache = None if args.no_cache else DiskCache(settings.cache_dir, "llm")
     try:
         factory = make_session_factory(settings, cache)
@@ -100,7 +123,9 @@ def main(argv=None) -> int:
             for fut in as_completed(futures):
                 res = fut.result()
                 results[res.case_id] = res
-                print(f"  {res.case_id}: {res.status}{' (' + res.reason + ')' if res.reason else ''}", flush=True)
+                print(f"  {res.case_id}: {res.status}{' (' + res.reason + ')' if res.reason else ''}  [{len(results)}/{len(requests)}, {time.time() - started:.0f}s]", flush=True)
+                if args.checkpoint_every and len(results) % args.checkpoint_every == 0 and len(results) < len(requests):
+                    write_output(finalized_plans(results), output, expected_case_ids=[r.case_id for r in requests])
         except FatalLLMError as exc:
             for f in futures:
                 f.cancel()
@@ -111,7 +136,10 @@ def main(argv=None) -> int:
     write_output(plans, output, expected_case_ids=[r.case_id for r in requests])
     accepted = sum(r.status == "accepted" for r in results.values())
     print(f"wrote {output} ({len(plans)} rows): {accepted} accepted, {len(plans) - accepted} fallback, {time.time() - started:.0f}s")
-    print(render_usage_report(collect_usage(settings.trace_dir)))
+    report = render_usage_report(collect_usage(settings.trace_dir))
+    print(report)
+    if args.usage_report:
+        Path(args.usage_report).write_text(report + "\n", encoding="utf-8", newline="\n")
     return 0
 
 

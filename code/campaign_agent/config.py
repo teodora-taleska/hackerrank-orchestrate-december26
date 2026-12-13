@@ -51,5 +51,28 @@ class Settings:
         return self.max_tool_result_chars
 
 
+def load_env_file(paths: list[Path] | None = None) -> list[str]:
+    """Reads KEY=VALUE lines from code/.env (then the repo root .env) into the environment. A variable
+    already set in the shell wins. The file is gitignored and never packaged; it is a convenience for
+    the provider settings and key, so secrets still reach the code only as environment variables."""
+    loaded = []
+    for path in paths or [CODE_DIR / ".env", REPO_ROOT / ".env"]:
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, value = (part.strip() for part in line.split("=", 1))
+            if key.startswith("export "):
+                key = key[len("export "):].strip()
+            value = value.strip("'\"")
+            if key and value and key not in os.environ:
+                os.environ[key] = value
+                loaded.append(key)
+    return loaded
+
+
 def load_settings() -> Settings:
+    load_env_file()
     return Settings()

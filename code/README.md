@@ -21,7 +21,11 @@ Configuration comes only from environment variables. [env.example](env.example) 
 .venv/Scripts/python main.py --cases case_01,case_12 --requests sample_marketing_requests.csv --output runs/try.csv
 ```
 
-`--resume` reuses cases whose trace already has a final plan, and `--workers N` runs cases in parallel. Responses are cached in `.cache/`, so a rerun replays identical answers at no cost (`--no-cache` turns this off). Each case writes a JSONL trace to `traces/<case_id>.jsonl` with every model call, tool call, validation, repair and the final plan. The run ends by printing token usage and estimated cost.
+`--resume` reuses cases whose trace already has a final plan, and `--workers N` runs cases in parallel. Responses are cached in `.cache/`, so a rerun replays identical answers at no cost (`--no-cache` turns this off). Each case writes a JSONL trace to `traces/<case_id>.jsonl` with every model call, tool call, validation, repair and the final plan. The run ends by printing token usage and estimated cost; `--usage-report evaluation/usage_report.md` also writes it to a file.
+
+For a deadline: the full run rewrites `output.csv` every 25 finished cases (`--checkpoint-every N`), with unfinished cases as labelled code-fallback plans, so a valid file exists even if the run is stopped. `--finalize` writes the output from the finished traces without calling a model. A stopped run continues with `--resume`.
+
+Settings can also go in `code/.env` (copy `env.example`; gitignored and never packaged). A variable already set in the shell wins.
 
 ### Model providers
 
@@ -31,7 +35,7 @@ Configuration comes only from environment variables. [env.example](env.example) 
 | OpenAI-compatible (OpenAI, xAI, a gateway) | `LLM_PROVIDER=openai_compatible`, `LLM_MODEL=<model>`, `LLM_BASE_URL=<endpoint>`, `OPENAI_API_KEY` |
 | Local Ollama (free) | `LLM_PROVIDER=openai_compatible`, `LLM_MODEL=qwen3:4b-instruct`, `LLM_BASE_URL=http://localhost:11434/v1`, and `CONTEXT_WINDOW_TOKENS=<the model's num_ctx>` so cases stop before Ollama silently drops messages |
 
-Claude runs with adaptive thinking at `AGENT_EFFORT` (default `high`), prompt caching, and the server-side refusal fallback. Sampling parameters such as temperature aren't sent, because current Claude models reject them; reproducibility comes from the response cache.
+Claude goes through the native Anthropic adapter rather than an OpenAI-compatible endpoint, so it keeps prompt caching, adaptive thinking and refusal fallbacks; everything above the adapter (loop, tools, guards, traces) is the same code path for every provider, and switching is a settings change. Claude runs with adaptive thinking at `AGENT_EFFORT` (default `high`), prompt caching, and the server-side refusal fallback. Sampling parameters such as temperature aren't sent, because current Claude models reject them; reproducibility comes from the response cache.
 
 ## Tests
 

@@ -187,6 +187,9 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
     window = settings.context_window_tokens
     last_prompt = 0
     warned_context = False
+    # Exact plans already rejected, with the number of verified test estimates at that time: the only
+    # case state validation reads besides the plan, so a repeat with no new estimate cannot pass.
+    rejected_submissions: dict[str, int] = {}
     nudged_allocations: list[str] = []  # allocation sets already sent back as leaving room unspent
     case_started = time.time()
 
@@ -281,6 +284,12 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
                 outcome = registry.run_read_tool(ctx, call)
                 results.append((call.id, outcome.content, outcome.is_error))
                 continue
+            fingerprint = json.dumps(call.input, sort_keys=True, ensure_ascii=False)
+            if rejected_submissions.get(fingerprint) == len(ctx.test_estimates):
+                # Run 3: the model sent the same rejected plan three times, using up the repair rounds
+                # and the context. A repeat cannot pass, so stop now and use the code plan.
+                trace.event("repair", round=repairs, errors=[{"code": "identical_resubmission", "message": "the exact plan was already rejected"}])
+                return finish_fallback("resubmitted a rejected plan unchanged")
             try:
                 submitted = to_output_plan(view, call.input)
                 auto_fixes = [f.to_dict() for f in validate_plan(submitted, view, sources).fixable]
@@ -317,6 +326,7 @@ def _run_case(request: CaseRequest, store: Store, settings, session_factory: Ses
                 results.append((call.id, json.dumps({"status": "accepted", "auto_fixes": [f["message"] for f in auto_fixes]}), False))
             else:
                 repairs += 1
+                rejected_submissions[fingerprint] = len(ctx.test_estimates)
                 errors = [f for f in findings if f["severity"] == "error"]
                 trace.event("repair", round=repairs, errors=errors)
                 results.append((call.id, _rejection_message(errors, view, plan), True))
